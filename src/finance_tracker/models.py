@@ -11,6 +11,23 @@ class Person:
     tax_region: str
     pay_day: int = 28
     is_primary: bool = False
+    tax_code: str = "1257L"
+
+
+@dataclass(slots=True)
+class CashAccount:
+    id: int | None
+    name: str
+    balance: float
+    enabled: bool = True
+
+
+@dataclass(slots=True)
+class SavedScenario:
+    id: int | None
+    name: str
+    snapshot: str
+    created_at: str = ""
 
 
 @dataclass(slots=True)

@@ -22,13 +22,19 @@ class CashFlowChart(QWidget):
         self._points: list[tuple[QPointF, ForecastEvent]] = []
         self._percentile_points: list[tuple[QPointF, int]] = []
         self._simulation: MonteCarloResult | None = None
+        self._opening_balance = 0.0
 
     def set_forecast(
-        self, events: list[ForecastEvent], start: date, end: date
+        self,
+        events: list[ForecastEvent],
+        start: date,
+        end: date,
+        opening_balance: float = 0.0,
     ) -> None:
         self._events = events
         self._start = start
         self._end = end
+        self._opening_balance = opening_balance
         self._simulation = None
         self._percentile_points = []
         self.update()
@@ -39,11 +45,13 @@ class CashFlowChart(QWidget):
         result: MonteCarloResult,
         start: date,
         end: date,
+        opening_balance: float = 0.0,
     ) -> None:
         self._events = events
         self._simulation = result
         self._start = start
         self._end = end
+        self._opening_balance = opening_balance
         self.update()
 
     def paintEvent(self, event: object) -> None:
@@ -58,7 +66,7 @@ class CashFlowChart(QWidget):
             max(1, self.width() - 94),
             max(1, self.height() - plot_top - 44),
         )
-        if not self._events and not self._simulation:
+        if not self._events and not self._simulation and self._opening_balance == 0:
             painter.setPen(QColor("#8EA1B5"))
             font = painter.font()
             font.setPointSize(11)
@@ -70,7 +78,7 @@ class CashFlowChart(QWidget):
             )
             return
 
-        values = [0.0, *(item.cumulative for item in self._events)]
+        values = [0.0, self._opening_balance, *(item.cumulative for item in self._events)]
         if self._simulation:
             values.extend(self._simulation.p10)
             values.extend(self._simulation.p90)
@@ -130,8 +138,8 @@ class CashFlowChart(QWidget):
         if self._simulation:
             self._draw_simulation(painter, plot, x_for, y_for)
 
-        path = QPainterPath(QPointF(plot.left(), y_for(0.0)))
-        previous_value = 0.0
+        path = QPainterPath(QPointF(plot.left(), y_for(self._opening_balance)))
+        previous_value = self._opening_balance
         self._points = []
         for item in self._events:
             x = x_for(item.event_date)

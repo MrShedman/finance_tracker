@@ -7,7 +7,9 @@ from finance_tracker.tax import (
     SCOTLAND,
     annual_income_tax,
     calculate_monthly_pay,
+    coded_allowance,
     monthly_national_insurance,
+    normalise_tax_code,
     personal_allowance,
 )
 
@@ -48,3 +50,26 @@ def test_pay_breakdown_salary_sacrifice_and_espp():
     assert pay.income_tax == pytest.approx(852.6666667)
     assert pay.national_insurance == pytest.approx(262.50)
     assert pay.net_cash == pytest.approx(3_134.8333333)
+
+
+def test_numeric_and_k_tax_codes_change_the_coded_allowance():
+    assert coded_allowance("1257L") == 12_570
+    assert coded_allowance("K11") == -110
+    assert normalise_tax_code("s1257l m1") == "1257L"
+    assert annual_income_tax(30_000, tax_code="1257L") == pytest.approx(3_486)
+    assert annual_income_tax(12_000, tax_code="K11") == pytest.approx(2_422)
+
+
+def test_common_special_tax_codes():
+    assert annual_income_tax(30_000, tax_code="BR") == 6_000
+    assert annual_income_tax(30_000, tax_code="D0") == 12_000
+    assert annual_income_tax(30_000, tax_code="NT") == 0
+    assert annual_income_tax(30_000, tax_code="0T") == 6_000
+    assert annual_income_tax(30_000, SCOTLAND, "SD0") == 6_300
+    assert annual_income_tax(30_000, SCOTLAND, "SD3") == 14_400
+
+
+def test_k_code_monthly_tax_is_capped_at_half_of_gross_pay():
+    plan = MonthlyIncome(None, date(2026, 8, 1), annual_salary=12_000)
+    pay = calculate_monthly_pay(plan, tax_code="K9999")
+    assert pay.income_tax == 500

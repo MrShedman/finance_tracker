@@ -2,7 +2,12 @@ from datetime import date
 import sqlite3
 
 from finance_tracker.database import Database
-from finance_tracker.models import MonthlyIncome, OneOffExpense, StockAssumption
+from finance_tracker.models import (
+    CashAccount,
+    MonthlyIncome,
+    OneOffExpense,
+    StockAssumption,
+)
 
 
 def test_database_round_trip_and_month_upsert(tmp_path):
@@ -13,6 +18,10 @@ def test_database_round_trip_and_month_upsert(tmp_path):
     database.save_monthly_income(
         MonthlyIncome(None, date(2026, 8, 1), 40_000, person_id=partner_id)
     )
+    partner = database.people()[1]
+    partner.tax_code = "K11"
+    database.save_person(partner)
+    assert database.people()[1].tax_code == "K11"
     rows = database.monthly_incomes()
     assert len(rows) == 2
     assert {row.annual_salary for row in rows} == {65_000, 40_000}
@@ -34,6 +43,16 @@ def test_database_round_trip_and_month_upsert(tmp_path):
     stock = database.stock_assumption()
     assert stock.company_name == "ACME"
     assert stock.annual_volatility == 28.0
+
+    account = database.cash_accounts()[0]
+    account.balance = 5_000
+    database.save_cash_account(account)
+    database.save_cash_account(CashAccount(None, "Savings", 7_500, False))
+    assert database.opening_cash_balance() == 5_000
+
+    scenario_id = database.save_scenario("Baseline", '{"version":1}')
+    database.save_scenario("Baseline", '{"version":2}')
+    assert database.scenario(scenario_id).snapshot == '{"version":2}'
     database.close()
 
 
@@ -45,6 +64,11 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         INSERT INTO settings VALUES ('pay_day', '26');
         INSERT INTO settings VALUES ('opening_espp_pot', '750');
+        CREATE TABLE people (
+            id INTEGER PRIMARY KEY, name TEXT, tax_region TEXT,
+            pay_day INTEGER, is_primary INTEGER
+        );
+        INSERT INTO people VALUES (1, 'Legacy user', 'England, Wales & Northern Ireland', 26, 1);
         CREATE TABLE stock_assumptions (
             id INTEGER PRIMARY KEY, company_name TEXT, current_price REAL,
             price_date TEXT, annual_appreciation REAL
@@ -74,6 +98,8 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
     people = database.people()
     assert len(people) == 2
     assert people[0].pay_day == 26
+    assert people[0].tax_code == "1257L"
+    assert database.cash_accounts()[0].name == "Current and savings"
     assert database.monthly_incomes()[0].person_id == people[0].id
     assert database.espp_offerings()[0].offering_start_date == date(2026, 8, 1)
     assert database.rsu_vests()[0].shares == 45

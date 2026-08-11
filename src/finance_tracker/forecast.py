@@ -75,11 +75,83 @@ class ForecastInputs:
     stock: StockAssumption
     opening_espp_pots: dict[int, float] = field(default_factory=dict)
     stock_prices: dict[date, float] = field(default_factory=dict)
+    opening_balance: float = 0.0
+
+
+@dataclass(slots=True)
+class MonthlyForecastRow:
+    period_start: date
+    income: float
+    equity: float
+    spending: float
+    net_change: float
+    closing_balance: float
 
 
 def stock_price_for(inputs: ForecastInputs, target_date: date) -> float:
     return inputs.stock_prices.get(
         target_date, projected_stock_price(inputs.stock, target_date)
+    )
+
+
+def monthly_forecast_rows(
+    events: list[ForecastEvent],
+    start: date,
+    months: int,
+    opening_balance: float,
+) -> list[MonthlyForecastRow]:
+    rows: list[MonthlyForecastRow] = []
+    closing_balance = opening_balance
+    for index in range(months):
+        period_start = add_months(start, index)
+        period_end = add_months(start, index + 1)
+        period_events = [
+            event
+            for event in events
+            if period_start <= event.event_date < period_end
+        ]
+        income = sum(
+            event.amount for event in period_events if event.category == "Income"
+        )
+        equity = sum(
+            event.amount for event in period_events if event.category == "Equity"
+        )
+        spending = -sum(
+            event.amount
+            for event in period_events
+            if event.amount < 0 and event.category not in {"Income", "Equity"}
+        )
+        net_change = sum(event.amount for event in period_events)
+        closing_balance += net_change
+        rows.append(
+            MonthlyForecastRow(
+                period_start,
+                income,
+                equity,
+                spending,
+                net_change,
+                closing_balance,
+            )
+        )
+    return rows
+
+
+def lowest_cash_point(
+    events: list[ForecastEvent], opening_balance: float
+) -> tuple[float, date | None]:
+    lowest = opening_balance
+    lowest_date: date | None = None
+    for event in events:
+        if event.cumulative < lowest:
+            lowest = event.cumulative
+            lowest_date = event.event_date
+    return lowest, lowest_date
+
+
+def first_negative_date(events: list[ForecastEvent]) -> date | None:
+    return next(
+        (event.event_date for event in events if event.cumulative < 0),
+        None,
     )
 
 
@@ -136,7 +208,9 @@ def build_forecast(
         if action == "pay":
             plan = value
             assert isinstance(plan, MonthlyIncome)
-            breakdown = calculate_monthly_pay(plan, person.tax_region)
+            breakdown = calculate_monthly_pay(
+                plan, person.tax_region, person.tax_code
+            )
             new_pots[person_id] += breakdown.espp
             events.append(
                 ForecastEvent(
@@ -217,8 +291,14 @@ def build_forecast(
             year_key = (person_id, tax_year_key(action_date))
             previous_rsu = rsu_taxable_by_year[year_key]
             income_tax = annual_income_tax(
-                base_annual + previous_rsu + gross_value, person.tax_region
-            ) - annual_income_tax(base_annual + previous_rsu, person.tax_region)
+                base_annual + previous_rsu + gross_value,
+                person.tax_region,
+                person.tax_code,
+            ) - annual_income_tax(
+                base_annual + previous_rsu,
+                person.tax_region,
+                person.tax_code,
+            )
             rsu_taxable_by_year[year_key] += gross_value
 
             base_monthly = plan.annual_salary / 12.0 + plan.additional_pay
@@ -288,7 +368,7 @@ def build_forecast(
                 )
             )
 
-    cumulative = 0.0
+    cumulative = inputs.opening_balance
     ordered = sorted(events, key=lambda item: (item.event_date, item.amount))
     for event in ordered:
         cumulative += event.amount

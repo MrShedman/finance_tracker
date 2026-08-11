@@ -6,12 +6,14 @@ from datetime import date
 from pathlib import Path
 
 from .models import (
+    CashAccount,
     EsppOffering,
     MonthlyIncome,
     OneOffExpense,
     Person,
     RecurringExpense,
     RsuVest,
+    SavedScenario,
     StockAssumption,
 )
 from .tax import REST_OF_UK
@@ -41,7 +43,22 @@ class Database:
                 name TEXT NOT NULL,
                 tax_region TEXT NOT NULL,
                 pay_day INTEGER NOT NULL DEFAULT 28,
-                is_primary INTEGER NOT NULL DEFAULT 0
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                tax_code TEXT NOT NULL DEFAULT '1257L'
+            );
+
+            CREATE TABLE IF NOT EXISTS cash_accounts (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                balance REAL NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE TABLE IF NOT EXISTS saved_scenarios (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                snapshot TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
 
             CREATE TABLE IF NOT EXISTS stock_assumptions (
@@ -73,7 +90,9 @@ class Database:
             );
             """
         )
+        self._ensure_people_tax_code_column()
         self._ensure_people()
+        self._ensure_cash_account()
         primary_id = self.primary_person().id
         assert primary_id is not None
         legacy_pot = self.connection.execute(
@@ -109,6 +128,20 @@ class Database:
             self.connection.execute(
                 """ALTER TABLE stock_assumptions
                    ADD COLUMN annual_volatility REAL NOT NULL DEFAULT 30"""
+            )
+
+    def _ensure_people_tax_code_column(self) -> None:
+        if "tax_code" not in self._table_columns("people"):
+            self.connection.execute(
+                "ALTER TABLE people ADD COLUMN tax_code TEXT NOT NULL DEFAULT '1257L'"
+            )
+
+    def _ensure_cash_account(self) -> None:
+        count = self.connection.execute("SELECT COUNT(*) FROM cash_accounts").fetchone()[0]
+        if count == 0:
+            self.connection.execute(
+                "INSERT INTO cash_accounts(name, balance, enabled) VALUES (?, 0, 1)",
+                ("Current and savings",),
             )
 
     def _ensure_people(self) -> None:
@@ -261,6 +294,7 @@ class Database:
                 tax_region=row["tax_region"],
                 pay_day=row["pay_day"],
                 is_primary=bool(row["is_primary"]),
+                tax_code=row["tax_code"],
             )
             for row in rows
         ]
@@ -273,16 +307,86 @@ class Database:
             raise ValueError("A saved person must have an id")
         self.connection.execute(
             """UPDATE people SET name = ?, tax_region = ?, pay_day = ?,
-               is_primary = ? WHERE id = ?""",
+               is_primary = ?, tax_code = ? WHERE id = ?""",
             (
                 person.name,
                 person.tax_region,
                 person.pay_day,
                 int(person.is_primary),
+                person.tax_code,
                 person.id,
             ),
         )
         self.connection.commit()
+
+    def cash_accounts(self) -> list[CashAccount]:
+        rows = self.connection.execute(
+            "SELECT * FROM cash_accounts ORDER BY id"
+        ).fetchall()
+        return [
+            CashAccount(
+                id=row["id"],
+                name=row["name"],
+                balance=row["balance"],
+                enabled=bool(row["enabled"]),
+            )
+            for row in rows
+        ]
+
+    def save_cash_account(self, item: CashAccount) -> int:
+        return self._insert_or_update(
+            "cash_accounts",
+            ("name", "balance", "enabled"),
+            (item.name, item.balance, int(item.enabled)),
+            item.id,
+        )
+
+    def opening_cash_balance(self) -> float:
+        row = self.connection.execute(
+            "SELECT COALESCE(SUM(balance), 0) FROM cash_accounts WHERE enabled = 1"
+        ).fetchone()
+        return float(row[0])
+
+    def scenarios(self) -> list[SavedScenario]:
+        rows = self.connection.execute(
+            "SELECT * FROM saved_scenarios ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        return [
+            SavedScenario(
+                id=row["id"],
+                name=row["name"],
+                snapshot=row["snapshot"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def scenario(self, scenario_id: int) -> SavedScenario | None:
+        row = self.connection.execute(
+            "SELECT * FROM saved_scenarios WHERE id = ?", (scenario_id,)
+        ).fetchone()
+        if not row:
+            return None
+        return SavedScenario(
+            id=row["id"],
+            name=row["name"],
+            snapshot=row["snapshot"],
+            created_at=row["created_at"],
+        )
+
+    def save_scenario(self, name: str, snapshot: str) -> int:
+        self.connection.execute(
+            """INSERT INTO saved_scenarios(name, snapshot) VALUES (?, ?)
+               ON CONFLICT(name) DO UPDATE SET
+                   snapshot = excluded.snapshot,
+                   created_at = CURRENT_TIMESTAMP""",
+            (name, snapshot),
+        )
+        self.connection.commit()
+        row = self.connection.execute(
+            "SELECT id FROM saved_scenarios WHERE name = ?", (name,)
+        ).fetchone()
+        return int(row["id"])
 
     def stock_assumption(self) -> StockAssumption:
         row = self.connection.execute(
@@ -528,6 +632,8 @@ class Database:
             "rsu_vests",
             "recurring_expenses",
             "one_off_expenses",
+            "cash_accounts",
+            "saved_scenarios",
         }
         if table not in allowed:
             raise ValueError(f"Unknown table: {table}")

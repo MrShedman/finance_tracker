@@ -29,7 +29,7 @@ chflags -R nohidden .venv
 .venv/bin/python run.py
 ```
 
-The launcher also repairs that flag on Qt plugin files when it can do so.
+The launcher also repairs that flag on PySide6 runtime files when it can do so.
 
 The database is stored as `finance_tracker.db` in this source folder. Its exact
 path is printed in the terminal and shown at the bottom of the window.
@@ -40,7 +40,8 @@ path is printed in the terminal and shown at the bottom of the window.
   monthly BIK, pension percentage and ESPP percentage. Choose the relevant
   household member; each person's plan carries forward independently.
 - Pay is forecast on each person's selected pay day, with Income Tax and NI
-  estimated separately. Pension is assumed to be salary
+  estimated separately. Each person can use a PAYE tax code such as `1257L`,
+  `K11`, `0T`, `BR`, `D0`, `D1` or `NT`. Pension is assumed to be salary
   sacrifice against base salary. ESPP is assumed to be an after-tax deduction
   against base salary. BIK affects Income Tax but is not paid as cash and is not
   charged employee Class 1 NI.
@@ -57,8 +58,14 @@ path is printed in the terminal and shown at the bottom of the window.
   monthly, 12 for yearly). One-off expenses occur on their due date. Use the
   checkbox beside either kind of payment to include or exclude it instantly
   without deleting its details.
-- The chart starts at zero and plots the cumulative change from every forecast
-  event. Hover over a point for its breakdown.
+- Add current and savings accounts to establish the opening cash balance. The
+  forecast then reports closing cash and the first projected cash shortfall.
+- The chart plots cash after every forecast event. Hover over a point for its
+  breakdown, or use the table beside it for pay, equity, spending, net change
+  and closing cash in each monthly period.
+- Save the current inputs as named scenario snapshots. Selecting a snapshot
+  changes the forecast without overwriting the editable working data below it;
+  editing live data returns the forecast to `Working data` automatically.
 - Run the Monte Carlo forecast to model thousands of coherent company-stock
   paths. It recalculates ESPP lookback purchases, RSU values and their estimated
   tax for every path, then shows 10–90% and 25–75% ranges around the median.
@@ -66,14 +73,16 @@ path is printed in the terminal and shown at the bottom of the window.
 
 The tax estimator uses 2026/27 standard Personal Allowance, non-savings Income
 Tax bands, and employee Class 1 category A NI thresholds. England/Wales/Northern
-Ireland and Scottish bands are supported. It is a planning estimate, not a full
-PAYE implementation: tax codes, student loans, pension annual allowances,
-capital gains, employer withholding mechanics and scheme-specific rules are not
-modelled.
+Ireland and Scottish bands are supported. Numeric allowance codes, K codes and
+common fixed-rate codes are modelled, including the 50% K-code payslip cap. It
+is still a planning estimate rather than a full cumulative PAYE implementation:
+week-1/month-1 reconciliation, student loans, pension annual allowances, capital
+gains, employer withholding mechanics and scheme-specific rules are not modelled.
 
 Official assumptions:
 
 - [Income Tax rates and allowances](https://www.gov.uk/income-tax-rates)
+- [PAYE tax code meanings](https://www.gov.uk/tax-codes/what-your-tax-code-means)
 - [2026/27 employer rates and NI thresholds](https://www.gov.uk/guidance/rates-and-thresholds-for-employers-2026-to-2027)
 
 ## Tests

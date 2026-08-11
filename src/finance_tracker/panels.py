@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .database import Database
 from .forecast import offering_start_for_purchase, projected_stock_price
 from .models import (
+    CashAccount,
     EsppOffering,
     MonthlyIncome,
     OneOffExpense,
@@ -26,7 +27,7 @@ from .models import (
     RsuVest,
     StockAssumption,
 )
-from .tax import REST_OF_UK, SCOTLAND, calculate_monthly_pay
+from .tax import REST_OF_UK, SCOTLAND, calculate_monthly_pay, normalise_tax_code
 from .ui_helpers import (
     Card,
     button_row,
@@ -65,12 +66,15 @@ class HouseholdPanel(Card):
     def __init__(self, database: Database) -> None:
         super().__init__(
             "Household",
-            "Income Tax and National Insurance are estimated separately for each person.",
+            "PAYE is estimated per person; enabled cash accounts set the forecast's opening balance.",
         )
         self.database = database
         self.name_fields: dict[int, QLineEdit] = {}
         self.region_fields: dict[int, QComboBox] = {}
         self.pay_day_fields: dict[int, QSpinBox] = {}
+        self.tax_code_fields: dict[int, QLineEdit] = {}
+        self.selected_cash_id: int | None = None
+        self.cash_items: dict[int, CashAccount] = {}
 
         form = QGridLayout()
         form.setContentsMargins(0, 0, 0, 0)
@@ -87,13 +91,18 @@ class HouseholdPanel(Card):
             pay_day.setRange(1, 31)
             pay_day.setPrefix("Day ")
             pay_day.setValue(person.pay_day)
+            tax_code = QLineEdit(person.tax_code)
+            tax_code.setPlaceholderText("1257L")
+            tax_code.setMaxLength(12)
             self.name_fields[person.id] = name
             self.region_fields[person.id] = region
             self.pay_day_fields[person.id] = pay_day
+            self.tax_code_fields[person.id] = tax_code
             form.addWidget(role, row, 0)
             form.addWidget(labelled("Name", name), row, 1)
             form.addWidget(labelled("Tax region", region), row, 2)
-            form.addWidget(labelled("Pay day", pay_day), row, 3)
+            form.addWidget(labelled("Tax code", tax_code), row, 3)
+            form.addWidget(labelled("Pay day", pay_day), row, 4)
         form.setColumnStretch(1, 1)
         form.setColumnStretch(2, 2)
         self.body.addLayout(form)
@@ -103,6 +112,39 @@ class HouseholdPanel(Card):
         save.clicked.connect(self.save)
         self.body.addWidget(controls)
 
+        cash_title = QLabel("OPENING CASH ACCOUNTS")
+        cash_title.setProperty("role", "fieldLabel")
+        self.body.addWidget(cash_title)
+        self.cash_name = QLineEdit()
+        self.cash_name.setPlaceholderText("e.g. Current account")
+        self.cash_balance = money_spin(100_000_000)
+        cash_form = QGridLayout()
+        cash_form.setContentsMargins(0, 0, 0, 0)
+        cash_form.setHorizontalSpacing(8)
+        cash_form.addWidget(labelled("Account", self.cash_name), 0, 0)
+        cash_form.addWidget(labelled("Current balance", self.cash_balance), 0, 1)
+        cash_form.setColumnStretch(0, 2)
+        cash_form.setColumnStretch(1, 1)
+        self.body.addLayout(cash_form)
+        cash_controls, cash_save, cash_clear, cash_delete = button_row(
+            "Save account"
+        )
+        cash_save.clicked.connect(self.save_cash)
+        cash_clear.clicked.connect(self.clear_cash)
+        cash_delete.clicked.connect(self.delete_cash)
+        self.body.addWidget(cash_controls)
+        self.cash_table = standard_table(["On", "Account", "Balance"], 82)
+        self.cash_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.cash_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.cash_table.cellClicked.connect(self.load_cash)
+        self.cash_table.itemChanged.connect(self.toggle_cash)
+        self.body.addWidget(self.cash_table)
+        self.reload_cash()
+
     def save(self) -> None:
         for person in self.database.people():
             assert person.id is not None
@@ -111,8 +153,87 @@ class HouseholdPanel(Card):
             )
             person.tax_region = self.region_fields[person.id].currentText()
             person.pay_day = self.pay_day_fields[person.id].value()
+            person.tax_code = normalise_tax_code(
+                self.tax_code_fields[person.id].text()
+            )
+            self.tax_code_fields[person.id].setText(person.tax_code)
             self.database.save_person(person)
         self.changed.emit()
+
+    def save_cash(self) -> None:
+        name = self.cash_name.text().strip()
+        if not name:
+            QMessageBox.information(self, "Account name needed", "Enter an account name.")
+            return
+        enabled = (
+            self.cash_items[self.selected_cash_id].enabled
+            if self.selected_cash_id in self.cash_items
+            else True
+        )
+        self.database.save_cash_account(
+            CashAccount(
+                self.selected_cash_id,
+                name,
+                self.cash_balance.value(),
+                enabled,
+            )
+        )
+        self.clear_cash()
+        self.reload_cash()
+        self.changed.emit()
+
+    def clear_cash(self) -> None:
+        self.selected_cash_id = None
+        self.cash_name.clear()
+        self.cash_balance.setValue(0)
+        self.cash_table.clearSelection()
+
+    def delete_cash(self) -> None:
+        if self.selected_cash_id is None:
+            return
+        if QMessageBox.question(
+            self,
+            "Delete account",
+            "Delete the selected opening cash account?",
+        ) == QMessageBox.StandardButton.Yes:
+            self.database.delete("cash_accounts", self.selected_cash_id)
+            self.clear_cash()
+            self.reload_cash()
+            self.changed.emit()
+
+    def reload_cash(self) -> None:
+        rows = self.database.cash_accounts()
+        self.cash_items = {item.id: item for item in rows if item.id is not None}
+        self.cash_table.blockSignals(True)
+        self.cash_table.setRowCount(len(rows))
+        for row, item in enumerate(rows):
+            assert item.id is not None
+            self.cash_table.setItem(row, 0, checkable_item(item.enabled, item.id))
+            self.cash_table.setItem(row, 1, table_item(item.name))
+            self.cash_table.setItem(row, 2, table_item(money(item.balance)))
+        self.cash_table.blockSignals(False)
+
+    def toggle_cash(self, table_item) -> None:
+        if table_item.column() != 0:
+            return
+        item = self.cash_items.get(table_item.data(Qt.ItemDataRole.UserRole))
+        if not item:
+            return
+        enabled = table_item.checkState() == Qt.CheckState.Checked
+        if item.enabled != enabled:
+            item.enabled = enabled
+            self.database.save_cash_account(item)
+            self.changed.emit()
+
+    def load_cash(self, row: int, column: int) -> None:
+        item = self.cash_items.get(
+            self.cash_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        )
+        if not item:
+            return
+        self.selected_cash_id = item.id
+        self.cash_name.setText(item.name)
+        self.cash_balance.setValue(item.balance)
 
 
 class IncomePanel(Card):
@@ -212,7 +333,9 @@ class IncomePanel(Card):
         self.table.setRowCount(len(rows))
         for row, item in enumerate(rows):
             person = people[item.person_id]
-            breakdown = calculate_monthly_pay(item, person.tax_region)
+            breakdown = calculate_monthly_pay(
+                item, person.tax_region, person.tax_code
+            )
             values = (
                 person.name,
                 item.month.strftime("%b %Y"),

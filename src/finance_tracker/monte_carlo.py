@@ -24,6 +24,7 @@ class MonteCarloResult:
     p75: list[float]
     p90: list[float]
     probability_below_zero: float
+    probability_cash_shortfall: float
     simulations: int
     elapsed_seconds: float
 
@@ -107,7 +108,12 @@ def run_monte_carlo(
     )
     price_paths = generate_stock_paths(inputs, equity_dates, simulations, seed)
     sample_dates = [start, *(add_months(start, index) for index in range(1, months + 1))]
-    outcomes = np.zeros((simulations, len(sample_dates)), dtype=np.float64)
+    outcomes = np.full(
+        (simulations, len(sample_dates)),
+        inputs.opening_balance,
+        dtype=np.float64,
+    )
+    cash_shortfalls = np.full(simulations, inputs.opening_balance < 0, dtype=np.bool_)
     sample_ordinals = np.array([value.toordinal() for value in sample_dates])
     progress_step = max(1, simulations // 100)
 
@@ -128,7 +134,11 @@ def run_monte_carlo(
             )
             positions = np.searchsorted(event_ordinals, sample_ordinals, side="right") - 1
             valid = positions >= 0
+            valid[0] = False
             outcomes[simulation, valid] = cumulative[positions[valid]]
+            cash_shortfalls[simulation] = bool(
+                cash_shortfalls[simulation] or np.any(cumulative < 0.0)
+            )
         if progress and (simulation % progress_step == 0 or simulation + 1 == simulations):
             progress(round((simulation + 1) / simulations * 100))
             time.sleep(0.001)
@@ -143,6 +153,7 @@ def run_monte_carlo(
         p75=percentiles[3].tolist(),
         p90=percentiles[4].tolist(),
         probability_below_zero=float(np.mean(terminal < 0.0) * 100.0),
+        probability_cash_shortfall=float(np.mean(cash_shortfalls) * 100.0),
         simulations=simulations,
         elapsed_seconds=time.perf_counter() - started,
     )

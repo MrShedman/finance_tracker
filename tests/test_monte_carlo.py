@@ -4,7 +4,13 @@ import numpy as np
 import pytest
 
 from finance_tracker.forecast import ForecastInputs, build_forecast, projected_stock_price
-from finance_tracker.models import MonthlyIncome, Person, RsuVest, StockAssumption
+from finance_tracker.models import (
+    MonthlyIncome,
+    OneOffExpense,
+    Person,
+    RsuVest,
+    StockAssumption,
+)
 from finance_tracker.monte_carlo import generate_stock_paths, run_monte_carlo
 from finance_tracker.tax import REST_OF_UK
 
@@ -85,3 +91,19 @@ def test_simulation_count_must_be_positive():
             months=12,
             simulations=0,
         )
+
+
+def test_simulation_reports_cash_shortfall_from_opening_balance():
+    inputs = stock_only_inputs(
+        StockAssumption("ACME", 100, date(2026, 1, 1), 0, 30)
+    )
+    inputs.opening_balance = 100
+    inputs.one_off_expenses = [
+        OneOffExpense(None, "Repair", "Home", 200, date(2026, 1, 15))
+    ]
+    result = run_monte_carlo(
+        inputs, date(2026, 1, 1), months=1, simulations=10
+    )
+    assert result.p50[0] == 100
+    assert result.terminal_median == -100
+    assert result.probability_cash_shortfall == 100

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .models import MonthlyIncome, PayBreakdown
@@ -43,9 +44,48 @@ def personal_allowance(adjusted_net_income: float, rules: TaxRules = RULES) -> f
     return max(0.0, rules.personal_allowance - reduction)
 
 
-def annual_income_tax(income: float, region: str = REST_OF_UK) -> float:
+def normalise_tax_code(tax_code: str) -> str:
+    code = tax_code.upper().replace(" ", "") or "1257L"
+    for suffix in ("W1", "M1", "X"):
+        if code.endswith(suffix):
+            code = code[: -len(suffix)]
+    if code.startswith(("S", "C")) and len(code) > 1:
+        code = code[1:]
+    return code
+
+
+def coded_allowance(tax_code: str) -> float | None:
+    code = normalise_tax_code(tax_code)
+    k_match = re.fullmatch(r"K(\d+)", code)
+    if k_match:
+        return -float(k_match.group(1)) * 10.0
+    suffix_match = re.fullmatch(r"(\d+)[LMNPTY]", code)
+    if suffix_match:
+        return float(suffix_match.group(1)) * 10.0
+    return None
+
+
+def annual_income_tax(
+    income: float,
+    region: str = REST_OF_UK,
+    tax_code: str | None = None,
+) -> float:
     """Estimate annual tax on non-savings employment income."""
-    taxable = max(0.0, income - personal_allowance(income))
+    code = normalise_tax_code(tax_code) if tax_code else ""
+    if code == "NT":
+        return 0.0
+    special_rates = (
+        {"BR": 0.20, "D0": 0.21, "D1": 0.42, "D2": 0.45, "D3": 0.48}
+        if region == SCOTLAND
+        else {"BR": 0.20, "D0": 0.40, "D1": 0.45}
+    )
+    if code in special_rates:
+        return max(0.0, income) * special_rates[code]
+
+    allowance = coded_allowance(code) if code else None
+    if allowance is None:
+        allowance = personal_allowance(income)
+    taxable = max(0.0, income - allowance)
     if region == SCOTLAND:
         bands = (
             (3_967.0, 0.19),
@@ -71,7 +111,11 @@ def monthly_national_insurance(earnings: float, rules: TaxRules = RULES) -> floa
     return main_band * rules.ni_main_rate + upper_band * rules.ni_upper_rate
 
 
-def calculate_monthly_pay(plan: MonthlyIncome, region: str = REST_OF_UK) -> PayBreakdown:
+def calculate_monthly_pay(
+    plan: MonthlyIncome,
+    region: str = REST_OF_UK,
+    tax_code: str | None = None,
+) -> PayBreakdown:
     base_pay = plan.annual_salary / 12.0
     pension = base_pay * plan.pension_percent / 100.0
     espp = base_pay * plan.espp_percent / 100.0
@@ -82,11 +126,15 @@ def calculate_monthly_pay(plan: MonthlyIncome, region: str = REST_OF_UK) -> PayB
         - plan.annual_salary * plan.pension_percent / 100.0
         + plan.bik_monthly * 12.0
     )
-    regular_tax = annual_income_tax(annual_regular_taxable, region) / 12.0
+    regular_tax = annual_income_tax(
+        annual_regular_taxable, region, tax_code
+    ) / 12.0
     bonus_tax = annual_income_tax(
-        annual_regular_taxable + plan.additional_pay, region
-    ) - annual_income_tax(annual_regular_taxable, region)
+        annual_regular_taxable + plan.additional_pay, region, tax_code
+    ) - annual_income_tax(annual_regular_taxable, region, tax_code)
     income_tax = regular_tax + bonus_tax
+    if tax_code and normalise_tax_code(tax_code).startswith("K"):
+        income_tax = min(income_tax, gross_cash * 0.5)
 
     ni_earnings = gross_cash - pension
     national_insurance = monthly_national_insurance(ni_earnings)
@@ -107,7 +155,10 @@ def marginal_employment_tax(
     base_annual_income: float,
     extra_income: float,
     region: str = REST_OF_UK,
+    tax_code: str | None = None,
 ) -> float:
-    return annual_income_tax(base_annual_income + extra_income, region) - annual_income_tax(
-        base_annual_income, region
+    return annual_income_tax(
+        base_annual_income + extra_income, region, tax_code
+    ) - annual_income_tax(
+        base_annual_income, region, tax_code
     )

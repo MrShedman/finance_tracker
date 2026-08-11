@@ -5,6 +5,8 @@ import pytest
 from finance_tracker.forecast import (
     ForecastInputs,
     build_forecast,
+    first_negative_date,
+    monthly_forecast_rows,
     plan_for_month,
     projected_stock_price,
 )
@@ -138,3 +140,29 @@ def test_disabled_expenses_are_excluded_from_forecast():
         stock=STOCK,
     )
     assert build_forecast(inputs, date(2026, 1, 1), 2) == []
+
+
+def test_opening_cash_flows_through_forecast_and_monthly_rows():
+    inputs = ForecastInputs(
+        monthly_incomes=[
+            MonthlyIncome(None, date(2026, 1, 1), 12_000, person_id=1)
+        ],
+        espp_offerings=[],
+        rsu_vests=[],
+        recurring_expenses=[],
+        one_off_expenses=[
+            OneOffExpense(None, "Car", "Transport", 1_500, date(2026, 1, 10))
+        ],
+        people=[PERSON, PARTNER],
+        stock=STOCK,
+        opening_balance=1_000,
+    )
+    events = build_forecast(inputs, date(2026, 1, 1), 1)
+    rows = monthly_forecast_rows(events, date(2026, 1, 1), 1, 1_000)
+
+    assert events[-1].cumulative == pytest.approx(500)
+    assert rows[0].spending == 1_500
+    assert rows[0].income == 1_000
+    assert rows[0].net_change == -500
+    assert rows[0].closing_balance == 500
+    assert first_negative_date(events) == date(2026, 1, 10)
