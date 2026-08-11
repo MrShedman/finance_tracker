@@ -15,7 +15,7 @@ installed as a package:
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install PySide6
+python -m pip install PySide6 numpy
 python run.py
 ```
 
@@ -44,8 +44,9 @@ path is printed in the terminal and shown at the bottom of the window.
   sacrifice against base salary. ESPP is assumed to be an after-tax deduction
   against base salary. BIK affects Income Tax but is not paid as cash and is not
   charged employee Class 1 NI.
-- Enter one current company share price, its as-of date and an expected annual
-  appreciation rate. Future and earlier assumed prices use compound growth.
+- Enter one current company share price, its as-of date, an expected annual
+  appreciation rate and annual volatility. Future and earlier baseline prices
+  use compound growth.
 - Add an ESPP offering start and purchase date. The purchase price is 85% of the
   lower projected price on those dates. January and July purchases infer the
   usual August and February offering starts.
@@ -58,6 +59,10 @@ path is printed in the terminal and shown at the bottom of the window.
   without deleting its details.
 - The chart starts at zero and plots the cumulative change from every forecast
   event. Hover over a point for its breakdown.
+- Run the Monte Carlo forecast to model thousands of coherent company-stock
+  paths. It recalculates ESPP lookback purchases, RSU values and their estimated
+  tax for every path, then shows 10–90% and 25–75% ranges around the median.
+  Salary and spending remain fixed so the range represents stock uncertainty.
 
 The tax estimator uses 2026/27 standard Personal Allowance, non-savings Income
 Tax bands, and employee Class 1 category A NI thresholds. England/Wales/Northern

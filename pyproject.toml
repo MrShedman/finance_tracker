@@ -9,6 +9,7 @@ description = "A local UK income, equity and spending forecaster"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "numpy>=2,<3",
     "PySide6>=6.7,<7",
 ]
 

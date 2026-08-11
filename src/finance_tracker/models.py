@@ -19,6 +19,7 @@ class StockAssumption:
     current_price: float
     price_date: date
     annual_appreciation: float = 0.0
+    annual_volatility: float = 30.0
 
 
 @dataclass(slots=True)

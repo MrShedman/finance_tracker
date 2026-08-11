@@ -15,7 +15,7 @@ from .styles import APP_STYLE
 
 
 def repair_hidden_qt_plugins() -> None:
-    """Undo a macOS flag that can make pip-installed Qt plugins invisible."""
+    """Undo a macOS flag that can make a pip-installed Qt runtime invisible."""
     if sys.platform != "darwin":
         return
     hidden_flag = getattr(stat, "UF_HIDDEN", 0)
@@ -24,10 +24,11 @@ def repair_hidden_qt_plugins() -> None:
     plugin_root = Path(
         QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)
     )
-    for plugin in plugin_root.rglob("*.dylib"):
-        flags = plugin.stat().st_flags
+    pyside_root = plugin_root.parent.parent
+    for plugin_path in (pyside_root, *pyside_root.rglob("*")):
+        flags = plugin_path.stat().st_flags
         if flags & hidden_flag:
-            os.chflags(plugin, flags & ~hidden_flag)
+            os.chflags(plugin_path, flags & ~hidden_flag)
 
 
 def database_path() -> Path:

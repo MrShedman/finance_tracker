@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QToolTip, QWidget
 
 from .forecast import add_months
 from .models import ForecastEvent
+from .monte_carlo import MonteCarloResult
 
 
 class CashFlowChart(QWidget):
@@ -19,11 +20,28 @@ class CashFlowChart(QWidget):
         self._start = date.today()
         self._end = add_months(self._start, 12)
         self._points: list[tuple[QPointF, ForecastEvent]] = []
+        self._percentile_points: list[tuple[QPointF, int]] = []
+        self._simulation: MonteCarloResult | None = None
 
     def set_forecast(
         self, events: list[ForecastEvent], start: date, end: date
     ) -> None:
         self._events = events
+        self._start = start
+        self._end = end
+        self._simulation = None
+        self._percentile_points = []
+        self.update()
+
+    def set_monte_carlo(
+        self,
+        events: list[ForecastEvent],
+        result: MonteCarloResult,
+        start: date,
+        end: date,
+    ) -> None:
+        self._events = events
+        self._simulation = result
         self._start = start
         self._end = end
         self.update()
@@ -33,8 +51,14 @@ class CashFlowChart(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor("#111C2A"))
 
-        plot = QRectF(72, 18, max(1, self.width() - 94), max(1, self.height() - 62))
-        if not self._events:
+        plot_top = 34 if self._simulation else 18
+        plot = QRectF(
+            72,
+            plot_top,
+            max(1, self.width() - 94),
+            max(1, self.height() - plot_top - 44),
+        )
+        if not self._events and not self._simulation:
             painter.setPen(QColor("#8EA1B5"))
             font = painter.font()
             font.setPointSize(11)
@@ -47,6 +71,9 @@ class CashFlowChart(QWidget):
             return
 
         values = [0.0, *(item.cumulative for item in self._events)]
+        if self._simulation:
+            values.extend(self._simulation.p10)
+            values.extend(self._simulation.p90)
         low, high = min(values), max(values)
         span = max(500.0, high - low)
         low -= span * 0.1
@@ -100,6 +127,9 @@ class CashFlowChart(QWidget):
         painter.setPen(QPen(QColor("#587087"), 1))
         painter.drawLine(QPointF(plot.left(), zero_y), QPointF(plot.right(), zero_y))
 
+        if self._simulation:
+            self._draw_simulation(painter, plot, x_for, y_for)
+
         path = QPainterPath(QPointF(plot.left(), y_for(0.0)))
         previous_value = 0.0
         self._points = []
@@ -112,15 +142,88 @@ class CashFlowChart(QWidget):
             previous_value = item.cumulative
         path.lineTo(plot.right(), y_for(previous_value))
 
-        painter.setPen(QPen(QColor("#38D6C7"), 2.4))
+        baseline_pen = QPen(
+            QColor("#D7E0E8") if self._simulation else QColor("#38D6C7"),
+            1.4 if self._simulation else 2.4,
+        )
+        if self._simulation:
+            baseline_pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(baseline_pen)
         painter.drawPath(path)
         for point, item in self._points:
             colour = QColor("#5DE3A1") if item.amount >= 0 else QColor("#FF7C83")
             painter.setPen(QPen(QColor("#111C2A"), 1.5))
             painter.setBrush(colour)
-            painter.drawEllipse(point, 4.5, 4.5)
+            radius = 3.0 if self._simulation else 4.5
+            painter.drawEllipse(point, radius, radius)
+
+    def _draw_simulation(self, painter, plot, x_for, y_for) -> None:
+        result = self._simulation
+        if not result:
+            return
+
+        def band_path(upper: list[float], lower: list[float]) -> QPainterPath:
+            path = QPainterPath(
+                QPointF(x_for(result.dates[0]), y_for(upper[0]))
+            )
+            for day, value in zip(result.dates[1:], upper[1:]):
+                path.lineTo(x_for(day), y_for(value))
+            for day, value in reversed(list(zip(result.dates, lower))):
+                path.lineTo(x_for(day), y_for(value))
+            path.closeSubpath()
+            return path
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        outer = QColor("#277A82")
+        outer.setAlpha(80)
+        painter.setBrush(outer)
+        painter.drawPath(band_path(result.p90, result.p10))
+
+        inner = QColor("#35BAAA")
+        inner.setAlpha(105)
+        painter.setBrush(inner)
+        painter.drawPath(band_path(result.p75, result.p25))
+
+        median_path = QPainterPath(
+            QPointF(x_for(result.dates[0]), y_for(result.p50[0]))
+        )
+        self._percentile_points = []
+        for index, (day, value) in enumerate(zip(result.dates, result.p50)):
+            point = QPointF(x_for(day), y_for(value))
+            if index:
+                median_path.lineTo(point)
+            self._percentile_points.append((point, index))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor("#5DE3A1"), 2.5))
+        painter.drawPath(median_path)
+
+        painter.setFont(QFont(painter.font().family(), 8))
+        painter.setPen(QColor("#8EA1B5"))
+        painter.drawText(
+            QRectF(plot.left(), 4, plot.width(), 20),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            "10–90% range   25–75% range   Median   · · Baseline",
+        )
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._simulation and self._percentile_points:
+            point, index = min(
+                self._percentile_points,
+                key=lambda value: abs(value[0].x() - event.position().x()),
+            )
+            if abs(point.x() - event.position().x()) < 24:
+                result = self._simulation
+                QToolTip.showText(
+                    event.globalPosition().toPoint(),
+                    (
+                        f"{result.dates[index]:%b %Y}\n"
+                        f"Median {self._compact_money(result.p50[index])}\n"
+                        f"10–90% {self._compact_money(result.p10[index])} to "
+                        f"{self._compact_money(result.p90[index])}"
+                    ),
+                    self,
+                )
+                return
         if not self._points:
             return
         nearest = min(

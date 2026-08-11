@@ -49,7 +49,8 @@ class Database:
                 company_name TEXT NOT NULL,
                 current_price REAL NOT NULL DEFAULT 0,
                 price_date TEXT NOT NULL,
-                annual_appreciation REAL NOT NULL DEFAULT 0
+                annual_appreciation REAL NOT NULL DEFAULT 0,
+                annual_volatility REAL NOT NULL DEFAULT 30
             );
 
             CREATE TABLE IF NOT EXISTS recurring_expenses (
@@ -87,6 +88,7 @@ class Database:
         self._ensure_espp_table(primary_id)
         self._ensure_rsu_table(primary_id)
         self._ensure_expense_enabled_columns()
+        self._ensure_stock_volatility_column()
         self.connection.execute(
             """INSERT OR IGNORE INTO stock_assumptions(
                    id, company_name, current_price, price_date, annual_appreciation
@@ -101,6 +103,13 @@ class Database:
                 self.connection.execute(
                     f"ALTER TABLE {table} ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"
                 )
+
+    def _ensure_stock_volatility_column(self) -> None:
+        if "annual_volatility" not in self._table_columns("stock_assumptions"):
+            self.connection.execute(
+                """ALTER TABLE stock_assumptions
+                   ADD COLUMN annual_volatility REAL NOT NULL DEFAULT 30"""
+            )
 
     def _ensure_people(self) -> None:
         count = self.connection.execute("SELECT COUNT(*) FROM people").fetchone()[0]
@@ -284,17 +293,20 @@ class Database:
             current_price=row["current_price"],
             price_date=date.fromisoformat(row["price_date"]),
             annual_appreciation=row["annual_appreciation"],
+            annual_volatility=row["annual_volatility"],
         )
 
     def save_stock_assumption(self, item: StockAssumption) -> None:
         self.connection.execute(
             """UPDATE stock_assumptions SET company_name = ?, current_price = ?,
-               price_date = ?, annual_appreciation = ? WHERE id = 1""",
+               price_date = ?, annual_appreciation = ?, annual_volatility = ?
+               WHERE id = 1""",
             (
                 item.company_name,
                 item.current_price,
                 item.price_date.isoformat(),
                 item.annual_appreciation,
+                item.annual_volatility,
             ),
         )
         self.connection.commit()

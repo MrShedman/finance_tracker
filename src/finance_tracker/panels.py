@@ -42,6 +42,7 @@ from .ui_helpers import (
     signed_percent_spin,
     standard_table,
     table_item,
+    volatility_spin,
 )
 
 
@@ -260,6 +261,8 @@ class EquityPanel(Card):
         _set_date(self.price_date, stock.price_date)
         self.appreciation = signed_percent_spin()
         self.appreciation.setValue(stock.annual_appreciation)
+        self.volatility = volatility_spin()
+        self.volatility.setValue(stock.annual_volatility)
         stock_form = QGridLayout()
         stock_form.setContentsMargins(0, 0, 0, 0)
         stock_form.setHorizontalSpacing(8)
@@ -267,6 +270,7 @@ class EquityPanel(Card):
         stock_form.addWidget(labelled("Current price", self.current_price), 0, 1)
         stock_form.addWidget(labelled("Price as of", self.price_date), 0, 2)
         stock_form.addWidget(labelled("Average appreciation", self.appreciation), 0, 3)
+        stock_form.addWidget(labelled("Annual volatility", self.volatility), 0, 4)
         self.body.addLayout(stock_form)
         stock_controls, save_stock, _, _ = button_row("Save stock assumption")
         stock_controls.layout().itemAt(1).widget().hide()
@@ -357,6 +361,7 @@ class EquityPanel(Card):
                 self.current_price.value(),
                 qdate_to_date(self.price_date.date()),
                 self.appreciation.value(),
+                self.volatility.value(),
             )
         )
         self.reload()

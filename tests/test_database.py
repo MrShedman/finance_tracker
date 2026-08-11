@@ -2,7 +2,7 @@ from datetime import date
 import sqlite3
 
 from finance_tracker.database import Database
-from finance_tracker.models import MonthlyIncome, OneOffExpense
+from finance_tracker.models import MonthlyIncome, OneOffExpense, StockAssumption
 
 
 def test_database_round_trip_and_month_upsert(tmp_path):
@@ -27,6 +27,13 @@ def test_database_round_trip_and_month_upsert(tmp_path):
     assert database.one_off_expenses()[0].enabled is False
     database.delete("one_off_expenses", item_id)
     assert database.one_off_expenses() == []
+
+    database.save_stock_assumption(
+        StockAssumption("ACME", 123.45, date(2026, 8, 1), 7.5, 28.0)
+    )
+    stock = database.stock_assumption()
+    assert stock.company_name == "ACME"
+    assert stock.annual_volatility == 28.0
     database.close()
 
 
@@ -38,6 +45,11 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         INSERT INTO settings VALUES ('pay_day', '26');
         INSERT INTO settings VALUES ('opening_espp_pot', '750');
+        CREATE TABLE stock_assumptions (
+            id INTEGER PRIMARY KEY, company_name TEXT, current_price REAL,
+            price_date TEXT, annual_appreciation REAL
+        );
+        INSERT INTO stock_assumptions VALUES (1, 'Legacy Co', 90, '2026-07-01', 6);
         CREATE TABLE monthly_income (
             id INTEGER PRIMARY KEY, month TEXT UNIQUE, annual_salary REAL,
             additional_pay REAL, pension_percent REAL, espp_percent REAL,
@@ -66,4 +78,7 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
     assert database.espp_offerings()[0].offering_start_date == date(2026, 8, 1)
     assert database.rsu_vests()[0].shares == 45
     assert database.get_setting(f"opening_espp_pot_{people[0].id}", "0") == "750"
+    stock = database.stock_assumption()
+    assert stock.company_name == "Legacy Co"
+    assert stock.annual_volatility == 30.0
     database.close()

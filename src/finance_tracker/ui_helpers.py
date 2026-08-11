@@ -89,6 +89,15 @@ def signed_percent_spin() -> QDoubleSpinBox:
     return widget
 
 
+def volatility_spin() -> QDoubleSpinBox:
+    widget = QDoubleSpinBox()
+    widget.setRange(0.0, 300.0)
+    widget.setDecimals(2)
+    widget.setSuffix(" % / year")
+    widget.setSingleStep(1.0)
+    return widget
+
+
 def month_edit(value: QDate | None = None) -> QDateEdit:
     widget = QDateEdit(value or QDate.currentDate())
     widget.setCalendarPopup(True)

@@ -74,6 +74,13 @@ class ForecastInputs:
     people: list[Person]
     stock: StockAssumption
     opening_espp_pots: dict[int, float] = field(default_factory=dict)
+    stock_prices: dict[date, float] = field(default_factory=dict)
+
+
+def stock_price_for(inputs: ForecastInputs, target_date: date) -> float:
+    return inputs.stock_prices.get(
+        target_date, projected_stock_price(inputs.stock, target_date)
+    )
 
 
 def build_forecast(
@@ -154,8 +161,8 @@ def build_forecast(
             opening_pot = opening_pots[person_id]
             new_pot = new_pots[person_id]
             pot = opening_pot + new_pot
-            start_price = projected_stock_price(inputs.stock, offering.offering_start_date)
-            end_price = projected_stock_price(inputs.stock, offering.purchase_date)
+            start_price = stock_price_for(inputs, offering.offering_start_date)
+            end_price = stock_price_for(inputs, offering.purchase_date)
             if pot <= 0.0 or start_price <= 0.0 or end_price <= 0.0:
                 detail = (
                     "Set the current company share price"
@@ -199,7 +206,7 @@ def build_forecast(
         vest = value
         assert isinstance(vest, RsuVest)
         plan = plan_for_month(plans, action_date.replace(day=1))
-        share_price = projected_stock_price(inputs.stock, action_date)
+        share_price = stock_price_for(inputs, action_date)
         gross_value = vest.shares * share_price
         if plan and gross_value > 0:
             base_annual = (
