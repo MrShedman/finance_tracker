@@ -1,0 +1,720 @@
+from __future__ import annotations
+
+from datetime import date
+
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QSpinBox,
+    QWidget,
+)
+
+from .database import Database
+from .forecast import offering_start_for_purchase, projected_stock_price
+from .models import (
+    EsppOffering,
+    MonthlyIncome,
+    OneOffExpense,
+    Person,
+    RecurringExpense,
+    RsuVest,
+    StockAssumption,
+)
+from .tax import REST_OF_UK, SCOTLAND, calculate_monthly_pay
+from .ui_helpers import (
+    Card,
+    button_row,
+    checkable_item,
+    date_edit,
+    labelled,
+    money,
+    money_spin,
+    month_edit,
+    number_spin,
+    percent_spin,
+    qdate_to_date,
+    signed_percent_spin,
+    standard_table,
+    table_item,
+)
+
+
+def _set_date(widget, value: date) -> None:
+    widget.setDate(QDate(value.year, value.month, value.day))
+
+
+def _next_purchase_date(today: date) -> date:
+    january = date(today.year, 1, 31)
+    july = date(today.year, 7, 31)
+    for candidate in (january, july, date(today.year + 1, 1, 31)):
+        if candidate >= today:
+            return candidate
+    return date(today.year + 1, 7, 31)
+
+
+class HouseholdPanel(Card):
+    changed = Signal()
+
+    def __init__(self, database: Database) -> None:
+        super().__init__(
+            "Household",
+            "Income Tax and National Insurance are estimated separately for each person.",
+        )
+        self.database = database
+        self.name_fields: dict[int, QLineEdit] = {}
+        self.region_fields: dict[int, QComboBox] = {}
+        self.pay_day_fields: dict[int, QSpinBox] = {}
+
+        form = QGridLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(10)
+        for row, person in enumerate(database.people()):
+            assert person.id is not None
+            role = QLabel("PRIMARY" if person.is_primary else "PARTNER")
+            role.setProperty("role", "fieldLabel")
+            name = QLineEdit(person.name)
+            region = QComboBox()
+            region.addItems((REST_OF_UK, SCOTLAND))
+            region.setCurrentText(person.tax_region)
+            pay_day = QSpinBox()
+            pay_day.setRange(1, 31)
+            pay_day.setPrefix("Day ")
+            pay_day.setValue(person.pay_day)
+            self.name_fields[person.id] = name
+            self.region_fields[person.id] = region
+            self.pay_day_fields[person.id] = pay_day
+            form.addWidget(role, row, 0)
+            form.addWidget(labelled("Name", name), row, 1)
+            form.addWidget(labelled("Tax region", region), row, 2)
+            form.addWidget(labelled("Pay day", pay_day), row, 3)
+        form.setColumnStretch(1, 1)
+        form.setColumnStretch(2, 2)
+        self.body.addLayout(form)
+        controls, save, _, _ = button_row("Save household")
+        controls.layout().itemAt(1).widget().hide()
+        controls.layout().itemAt(3).widget().hide()
+        save.clicked.connect(self.save)
+        self.body.addWidget(controls)
+
+    def save(self) -> None:
+        for person in self.database.people():
+            assert person.id is not None
+            person.name = self.name_fields[person.id].text().strip() or (
+                "Me" if person.is_primary else "Partner"
+            )
+            person.tax_region = self.region_fields[person.id].currentText()
+            person.pay_day = self.pay_day_fields[person.id].value()
+            self.database.save_person(person)
+        self.changed.emit()
+
+
+class IncomePanel(Card):
+    changed = Signal()
+
+    def __init__(self, database: Database) -> None:
+        super().__init__(
+            "Monthly income plan",
+            "Choose a person and add only months that change. The latest plan carries forward.",
+        )
+        self.database = database
+        self.selected_id: int | None = None
+        self.items: dict[int, MonthlyIncome] = {}
+        self.person = QComboBox()
+        self.month = month_edit()
+        self.salary = money_spin()
+        self.additional = money_spin()
+        self.bik = money_spin(1_000_000)
+        self.pension = percent_spin()
+        self.espp = percent_spin()
+        self.reload_people()
+
+        form = QGridLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(8)
+        form.addWidget(labelled("Person", self.person), 0, 0)
+        form.addWidget(labelled("Effective month", self.month), 0, 1)
+        form.addWidget(labelled("Annual salary", self.salary), 0, 2)
+        form.addWidget(labelled("Additional pay", self.additional), 0, 3)
+        form.addWidget(labelled("BIK / month", self.bik), 0, 4)
+        form.addWidget(labelled("Pension", self.pension), 0, 5)
+        form.addWidget(labelled("ESPP", self.espp), 0, 6)
+        self.body.addLayout(form)
+
+        controls, save, clear, delete = button_row("Save pay plan")
+        save.clicked.connect(self.save)
+        clear.clicked.connect(self.clear)
+        delete.clicked.connect(self.delete)
+        self.body.addWidget(controls)
+        self.table = standard_table(
+            ["Person", "Month", "Annual salary", "Extra", "BIK/mo", "Est. tax", "Est. NI", "Pension", "ESPP", "Est. net"],
+            155,
+        )
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.cellClicked.connect(self.load_row)
+        self.body.addWidget(self.table)
+        note = QLabel("Pension is treated as salary sacrifice; ESPP is an after-tax base-salary deduction.")
+        note.setProperty("role", "muted")
+        self.body.addWidget(note)
+        self.reload()
+
+    def reload_people(self) -> None:
+        selected = self.person.currentData() if self.person.count() else None
+        self.person.clear()
+        for person in self.database.people():
+            self.person.addItem(person.name, person.id)
+        index = self.person.findData(selected)
+        if index >= 0:
+            self.person.setCurrentIndex(index)
+
+    def save(self) -> None:
+        item = MonthlyIncome(
+            id=self.selected_id,
+            month=qdate_to_date(self.month.date()).replace(day=1),
+            annual_salary=self.salary.value(),
+            additional_pay=self.additional.value(),
+            pension_percent=self.pension.value(),
+            espp_percent=self.espp.value(),
+            bik_monthly=self.bik.value(),
+            person_id=int(self.person.currentData()),
+        )
+        self.database.save_monthly_income(item)
+        self.clear()
+        self.reload()
+        self.changed.emit()
+
+    def clear(self) -> None:
+        self.selected_id = None
+        self.month.setDate(QDate.currentDate())
+        for field in (self.salary, self.additional, self.bik, self.pension, self.espp):
+            field.setValue(0)
+        self.table.clearSelection()
+
+    def delete(self) -> None:
+        if self.selected_id is None:
+            return
+        if QMessageBox.question(self, "Delete pay plan", "Delete the selected monthly plan?") == QMessageBox.StandardButton.Yes:
+            self.database.delete("monthly_income", self.selected_id)
+            self.clear()
+            self.reload()
+            self.changed.emit()
+
+    def reload(self) -> None:
+        people = {person.id: person for person in self.database.people()}
+        rows = self.database.monthly_incomes()
+        self.items = {item.id: item for item in rows if item.id is not None}
+        self.table.setRowCount(len(rows))
+        for row, item in enumerate(rows):
+            person = people[item.person_id]
+            breakdown = calculate_monthly_pay(item, person.tax_region)
+            values = (
+                person.name,
+                item.month.strftime("%b %Y"),
+                money(item.annual_salary),
+                money(item.additional_pay),
+                money(item.bik_monthly),
+                money(breakdown.income_tax),
+                money(breakdown.national_insurance),
+                f"{item.pension_percent:g}%",
+                f"{item.espp_percent:g}%",
+                money(breakdown.net_cash),
+            )
+            for column, value in enumerate(values):
+                self.table.setItem(row, column, table_item(value, item.id if column == 0 else None))
+
+    def load_row(self, row: int, column: int) -> None:
+        item = self.items.get(self.table.item(row, 0).data(256))
+        if not item:
+            return
+        self.selected_id = item.id
+        self.person.setCurrentIndex(self.person.findData(item.person_id))
+        _set_date(self.month, item.month)
+        self.salary.setValue(item.annual_salary)
+        self.additional.setValue(item.additional_pay)
+        self.bik.setValue(item.bik_monthly)
+        self.pension.setValue(item.pension_percent)
+        self.espp.setValue(item.espp_percent)
+
+
+class EquityPanel(Card):
+    changed = Signal()
+
+    def __init__(self, database: Database) -> None:
+        super().__init__("Company equity", "One price assumption drives future ESPP purchases and RSU vests.")
+        self.database = database
+        self.selected_espp_id: int | None = None
+        self.selected_rsu_id: int | None = None
+        self.espp_items: dict[int, EsppOffering] = {}
+        self.rsu_items: dict[int, RsuVest] = {}
+
+        stock = database.stock_assumption()
+        self.company_name = QLineEdit(stock.company_name)
+        self.current_price = money_spin()
+        self.current_price.setValue(stock.current_price)
+        self.price_date = date_edit()
+        _set_date(self.price_date, stock.price_date)
+        self.appreciation = signed_percent_spin()
+        self.appreciation.setValue(stock.annual_appreciation)
+        stock_form = QGridLayout()
+        stock_form.setContentsMargins(0, 0, 0, 0)
+        stock_form.setHorizontalSpacing(8)
+        stock_form.addWidget(labelled("Company / ticker", self.company_name), 0, 0)
+        stock_form.addWidget(labelled("Current price", self.current_price), 0, 1)
+        stock_form.addWidget(labelled("Price as of", self.price_date), 0, 2)
+        stock_form.addWidget(labelled("Average appreciation", self.appreciation), 0, 3)
+        self.body.addLayout(stock_form)
+        stock_controls, save_stock, _, _ = button_row("Save stock assumption")
+        stock_controls.layout().itemAt(1).widget().hide()
+        stock_controls.layout().itemAt(3).widget().hide()
+        save_stock.clicked.connect(self.save_stock)
+        self.body.addWidget(stock_controls)
+
+        self.owner = QComboBox()
+        self.opening_pot = money_spin()
+        self.reload_people()
+        self.owner.currentIndexChanged.connect(self.load_opening_pot)
+        self.opening_pot.editingFinished.connect(self.save_opening_pot)
+        owner_row = QHBoxLayout()
+        owner_row.addWidget(labelled("Employee", self.owner))
+        owner_row.addWidget(labelled("ESPP pot at forecast start", self.opening_pot))
+        owner_row.addStretch()
+        self.body.addLayout(owner_row)
+        self.load_opening_pot()
+
+        espp_title = QLabel("ESPP PURCHASE")
+        espp_title.setProperty("role", "fieldLabel")
+        self.body.addWidget(espp_title)
+        purchase = _next_purchase_date(date.today())
+        self.espp_start_date = date_edit()
+        _set_date(self.espp_start_date, offering_start_for_purchase(purchase))
+        self.espp_date = date_edit()
+        _set_date(self.espp_date, purchase)
+        self.espp_date.dateChanged.connect(self.infer_offering_start)
+        espp_form = QGridLayout()
+        espp_form.setContentsMargins(0, 0, 0, 0)
+        espp_form.setHorizontalSpacing(8)
+        espp_form.addWidget(labelled("Offering starts", self.espp_start_date), 0, 0)
+        espp_form.addWidget(labelled("Purchase date", self.espp_date), 0, 1)
+        self.body.addLayout(espp_form)
+        controls, save, clear, delete = button_row("Save ESPP purchase")
+        save.clicked.connect(self.save_espp)
+        clear.clicked.connect(self.clear_espp)
+        delete.clicked.connect(self.delete_espp)
+        self.body.addWidget(controls)
+        self.espp_table = standard_table(["Person", "Offering start", "Purchase", "Est. start", "Est. end", "Buy at"], 105)
+        self.espp_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.espp_table.cellClicked.connect(self.load_espp)
+        self.body.addWidget(self.espp_table)
+
+        rsu_title = QLabel("RSU VEST")
+        rsu_title.setProperty("role", "fieldLabel")
+        self.body.addWidget(rsu_title)
+        self.rsu_date = date_edit()
+        self.rsu_shares = number_spin()
+        self.rsu_note = QLineEdit()
+        self.rsu_note.setPlaceholderText("Optional note")
+        rsu_form = QGridLayout()
+        rsu_form.setContentsMargins(0, 0, 0, 0)
+        rsu_form.setHorizontalSpacing(8)
+        rsu_form.addWidget(labelled("Vest date", self.rsu_date), 0, 0)
+        rsu_form.addWidget(labelled("Shares", self.rsu_shares), 0, 1)
+        rsu_form.addWidget(labelled("Note", self.rsu_note), 0, 2)
+        self.body.addLayout(rsu_form)
+        controls, save, clear, delete = button_row("Save RSU vest")
+        save.clicked.connect(self.save_rsu)
+        clear.clicked.connect(self.clear_rsu)
+        delete.clicked.connect(self.delete_rsu)
+        self.body.addWidget(controls)
+        self.rsu_table = standard_table(["Person", "Vest", "Shares", "Est. price", "Est. gross"], 105)
+        self.rsu_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.rsu_table.cellClicked.connect(self.load_rsu)
+        self.body.addWidget(self.rsu_table)
+        self.reload()
+
+    def reload_people(self) -> None:
+        selected = self.owner.currentData() if self.owner.count() else None
+        self.owner.blockSignals(True)
+        self.owner.clear()
+        for person in self.database.people():
+            self.owner.addItem(person.name, person.id)
+        index = self.owner.findData(selected)
+        self.owner.setCurrentIndex(max(0, index))
+        self.owner.blockSignals(False)
+        self.load_opening_pot()
+
+    def save_stock(self) -> None:
+        if self.current_price.value() <= 0:
+            QMessageBox.information(self, "Share price needed", "Enter the current company share price.")
+            return
+        self.database.save_stock_assumption(
+            StockAssumption(
+                self.company_name.text().strip() or "Company stock",
+                self.current_price.value(),
+                qdate_to_date(self.price_date.date()),
+                self.appreciation.value(),
+            )
+        )
+        self.reload()
+        self.changed.emit()
+
+    def infer_offering_start(self, value: QDate) -> None:
+        start = offering_start_for_purchase(value.toPython())
+        _set_date(self.espp_start_date, start)
+
+    def load_opening_pot(self) -> None:
+        person_id = self.owner.currentData()
+        if person_id is not None:
+            self.opening_pot.setValue(float(self.database.get_setting(f"opening_espp_pot_{person_id}", "0")))
+
+    def save_opening_pot(self) -> None:
+        person_id = self.owner.currentData()
+        if person_id is not None:
+            self.database.set_setting(f"opening_espp_pot_{person_id}", self.opening_pot.value())
+            self.changed.emit()
+
+    def opening_espp_pots(self) -> dict[int, float]:
+        return {
+            person.id: float(self.database.get_setting(f"opening_espp_pot_{person.id}", "0"))
+            for person in self.database.people()
+            if person.id is not None
+        }
+
+    def save_espp(self) -> None:
+        self.database.save_espp_offering(
+            EsppOffering(
+                id=self.selected_espp_id,
+                person_id=int(self.owner.currentData()),
+                offering_start_date=qdate_to_date(self.espp_start_date.date()),
+                purchase_date=qdate_to_date(self.espp_date.date()),
+            )
+        )
+        self.clear_espp()
+        self.reload()
+        self.changed.emit()
+
+    def clear_espp(self) -> None:
+        self.selected_espp_id = None
+        purchase = _next_purchase_date(date.today())
+        _set_date(self.espp_date, purchase)
+        _set_date(self.espp_start_date, offering_start_for_purchase(purchase))
+        self.espp_table.clearSelection()
+
+    def delete_espp(self) -> None:
+        if self.selected_espp_id is None:
+            return
+        if QMessageBox.question(self, "Delete ESPP purchase", "Delete the selected purchase?") == QMessageBox.StandardButton.Yes:
+            self.database.delete("espp_offerings", self.selected_espp_id)
+            self.clear_espp()
+            self.reload()
+            self.changed.emit()
+
+    def save_rsu(self) -> None:
+        if self.rsu_shares.value() <= 0:
+            QMessageBox.information(self, "Vest details needed", "Enter the number of shares vesting.")
+            return
+        self.database.save_rsu_vest(
+            RsuVest(
+                id=self.selected_rsu_id,
+                person_id=int(self.owner.currentData()),
+                vest_date=qdate_to_date(self.rsu_date.date()),
+                shares=self.rsu_shares.value(),
+                note=self.rsu_note.text().strip(),
+            )
+        )
+        self.clear_rsu()
+        self.reload()
+        self.changed.emit()
+
+    def clear_rsu(self) -> None:
+        self.selected_rsu_id = None
+        self.rsu_date.setDate(QDate.currentDate())
+        self.rsu_shares.setValue(0)
+        self.rsu_note.clear()
+        self.rsu_table.clearSelection()
+
+    def delete_rsu(self) -> None:
+        if self.selected_rsu_id is None:
+            return
+        if QMessageBox.question(self, "Delete RSU vest", "Delete the selected vest?") == QMessageBox.StandardButton.Yes:
+            self.database.delete("rsu_vests", self.selected_rsu_id)
+            self.clear_rsu()
+            self.reload()
+            self.changed.emit()
+
+    def reload(self) -> None:
+        people = {person.id: person for person in self.database.people()}
+        stock = self.database.stock_assumption()
+        offerings = self.database.espp_offerings()
+        self.espp_items = {item.id: item for item in offerings if item.id is not None}
+        self.espp_table.setRowCount(len(offerings))
+        for row, item in enumerate(offerings):
+            start_price = projected_stock_price(stock, item.offering_start_date)
+            end_price = projected_stock_price(stock, item.purchase_date)
+            values = (
+                people[item.person_id].name,
+                item.offering_start_date.strftime("%d %b %Y"),
+                item.purchase_date.strftime("%d %b %Y"),
+                money(start_price),
+                money(end_price),
+                money(min(start_price, end_price) * 0.85) if start_price and end_price else "—",
+            )
+            for column, value in enumerate(values):
+                self.espp_table.setItem(row, column, table_item(value, item.id if column == 0 else None))
+
+        vests = self.database.rsu_vests()
+        self.rsu_items = {item.id: item for item in vests if item.id is not None}
+        self.rsu_table.setRowCount(len(vests))
+        for row, item in enumerate(vests):
+            price = projected_stock_price(stock, item.vest_date)
+            values = (people[item.person_id].name, item.vest_date.strftime("%d %b %Y"), f"{item.shares:g}", money(price), money(item.shares * price))
+            for column, value in enumerate(values):
+                self.rsu_table.setItem(row, column, table_item(value, item.id if column == 0 else None))
+
+    def load_espp(self, row: int, column: int) -> None:
+        item = self.espp_items.get(self.espp_table.item(row, 0).data(256))
+        if item:
+            self.selected_espp_id = item.id
+            self.owner.setCurrentIndex(self.owner.findData(item.person_id))
+            _set_date(self.espp_start_date, item.offering_start_date)
+            _set_date(self.espp_date, item.purchase_date)
+
+    def load_rsu(self, row: int, column: int) -> None:
+        item = self.rsu_items.get(self.rsu_table.item(row, 0).data(256))
+        if item:
+            self.selected_rsu_id = item.id
+            self.owner.setCurrentIndex(self.owner.findData(item.person_id))
+            _set_date(self.rsu_date, item.vest_date)
+            self.rsu_shares.setValue(item.shares)
+            self.rsu_note.setText(item.note)
+
+
+class RecurringExpensePanel(Card):
+    changed = Signal()
+    CATEGORIES = ("Mortgage", "Bills", "Food", "Transport", "Insurance", "Subscriptions", "Other")
+
+    def __init__(self, database: Database) -> None:
+        super().__init__("Recurring outgoings", "Monthly bills, annual insurance and everything between.")
+        self.database = database
+        self.selected_id: int | None = None
+        self.items: dict[int, RecurringExpense] = {}
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("e.g. Mortgage")
+        self.category = QComboBox()
+        self.category.setEditable(True)
+        self.category.addItems(self.CATEGORIES)
+        self.amount = money_spin()
+        self.frequency = QComboBox()
+        for label, months in (("Monthly", 1), ("Quarterly", 3), ("Every 6 months", 6), ("Yearly", 12)):
+            self.frequency.addItem(label, months)
+        self.next_due = date_edit()
+
+        form = QGridLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(7)
+        form.addWidget(labelled("Name", self.name), 0, 0, 1, 2)
+        form.addWidget(labelled("Category", self.category), 0, 2)
+        form.addWidget(labelled("Amount", self.amount), 0, 3)
+        form.addWidget(labelled("Periodicity", self.frequency), 1, 0, 1, 2)
+        form.addWidget(labelled("Next due", self.next_due), 1, 2, 1, 2)
+        self.body.addLayout(form)
+        controls, save, clear, delete = button_row("Save recurring")
+        save.clicked.connect(self.save)
+        clear.clicked.connect(self.clear)
+        delete.clicked.connect(self.delete)
+        self.body.addWidget(controls)
+        self.table = standard_table(["On", "Name", "Category", "Amount", "Period", "Next due"], 145)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.cellClicked.connect(self.load_row)
+        self.table.itemChanged.connect(self.toggle_enabled)
+        self.body.addWidget(self.table)
+        self.reload()
+
+    def save(self) -> None:
+        if not self.name.text().strip() or self.amount.value() <= 0:
+            QMessageBox.information(self, "Expense details needed", "Enter a name and amount.")
+            return
+        item = RecurringExpense(
+            self.selected_id,
+            self.name.text().strip(),
+            self.category.currentText().strip(),
+            self.amount.value(),
+            int(self.frequency.currentData()),
+            qdate_to_date(self.next_due.date()),
+            self.items[self.selected_id].enabled if self.selected_id in self.items else True,
+        )
+        self.database.save_recurring_expense(item)
+        self.clear()
+        self.reload()
+        self.changed.emit()
+
+    def clear(self) -> None:
+        self.selected_id = None
+        self.name.clear()
+        self.category.setCurrentIndex(0)
+        self.amount.setValue(0)
+        self.frequency.setCurrentIndex(0)
+        self.next_due.setDate(QDate.currentDate())
+        self.table.clearSelection()
+
+    def delete(self) -> None:
+        if self.selected_id is None:
+            return
+        if QMessageBox.question(self, "Delete expense", "Delete the selected recurring expense?") == QMessageBox.StandardButton.Yes:
+            self.database.delete("recurring_expenses", self.selected_id)
+            self.clear()
+            self.reload()
+            self.changed.emit()
+
+    def reload(self) -> None:
+        rows = self.database.recurring_expenses()
+        self.items = {item.id: item for item in rows if item.id is not None}
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(rows))
+        for row, item in enumerate(rows):
+            period = "Monthly" if item.frequency_months == 1 else f"Every {item.frequency_months} months"
+            values = (item.name, item.category, money(item.amount), period, item.next_due.strftime("%d %b %Y"))
+            self.table.setItem(row, 0, checkable_item(item.enabled, item.id))
+            for column, value in enumerate(values):
+                self.table.setItem(row, column + 1, table_item(value))
+        self.table.blockSignals(False)
+
+    def toggle_enabled(self, table_item) -> None:
+        if table_item.column() != 0:
+            return
+        item = self.items.get(table_item.data(Qt.ItemDataRole.UserRole))
+        if not item:
+            return
+        enabled = table_item.checkState() == Qt.CheckState.Checked
+        if item.enabled != enabled:
+            item.enabled = enabled
+            self.database.save_recurring_expense(item)
+            self.changed.emit()
+
+    def load_row(self, row: int, column: int) -> None:
+        item_id = self.table.item(row, 0).data(256)
+        item = self.items.get(item_id)
+        if not item:
+            return
+        self.selected_id = item.id
+        self.name.setText(item.name)
+        self.category.setCurrentText(item.category)
+        self.amount.setValue(item.amount)
+        index = self.frequency.findData(item.frequency_months)
+        if index >= 0:
+            self.frequency.setCurrentIndex(index)
+        _set_date(self.next_due, item.next_due)
+
+
+class OneOffExpensePanel(Card):
+    changed = Signal()
+    CATEGORIES = ("Car", "Holiday", "Home", "Tax", "Health", "Gift", "Other")
+
+    def __init__(self, database: Database) -> None:
+        super().__init__("One-off payments", "Add larger expenses you know are coming up.")
+        self.database = database
+        self.selected_id: int | None = None
+        self.items: dict[int, OneOffExpense] = {}
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("e.g. Summer holiday")
+        self.category = QComboBox()
+        self.category.setEditable(True)
+        self.category.addItems(self.CATEGORIES)
+        self.amount = money_spin()
+        self.due_date = date_edit()
+
+        form = QGridLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(8)
+        form.addWidget(labelled("Name", self.name), 0, 0)
+        form.addWidget(labelled("Category", self.category), 0, 1)
+        form.addWidget(labelled("Amount", self.amount), 0, 2)
+        form.addWidget(labelled("Due date", self.due_date), 0, 3)
+        self.body.addLayout(form)
+        controls, save, clear, delete = button_row("Save one-off")
+        save.clicked.connect(self.save)
+        clear.clicked.connect(self.clear)
+        delete.clicked.connect(self.delete)
+        self.body.addWidget(controls)
+        self.table = standard_table(["On", "Name", "Category", "Amount", "Due date"], 145)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.cellClicked.connect(self.load_row)
+        self.table.itemChanged.connect(self.toggle_enabled)
+        self.body.addWidget(self.table)
+        self.reload()
+
+    def save(self) -> None:
+        if not self.name.text().strip() or self.amount.value() <= 0:
+            QMessageBox.information(self, "Payment details needed", "Enter a name and amount.")
+            return
+        item = OneOffExpense(
+            self.selected_id,
+            self.name.text().strip(),
+            self.category.currentText().strip(),
+            self.amount.value(),
+            qdate_to_date(self.due_date.date()),
+            self.items[self.selected_id].enabled if self.selected_id in self.items else True,
+        )
+        self.database.save_one_off_expense(item)
+        self.clear()
+        self.reload()
+        self.changed.emit()
+
+    def clear(self) -> None:
+        self.selected_id = None
+        self.name.clear()
+        self.category.setCurrentIndex(0)
+        self.amount.setValue(0)
+        self.due_date.setDate(QDate.currentDate())
+        self.table.clearSelection()
+
+    def delete(self) -> None:
+        if self.selected_id is None:
+            return
+        if QMessageBox.question(self, "Delete payment", "Delete the selected one-off payment?") == QMessageBox.StandardButton.Yes:
+            self.database.delete("one_off_expenses", self.selected_id)
+            self.clear()
+            self.reload()
+            self.changed.emit()
+
+    def reload(self) -> None:
+        rows = self.database.one_off_expenses()
+        self.items = {item.id: item for item in rows if item.id is not None}
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(rows))
+        for row, item in enumerate(rows):
+            values = (item.name, item.category, money(item.amount), item.due_date.strftime("%d %b %Y"))
+            self.table.setItem(row, 0, checkable_item(item.enabled, item.id))
+            for column, value in enumerate(values):
+                self.table.setItem(row, column + 1, table_item(value))
+        self.table.blockSignals(False)
+
+    def toggle_enabled(self, table_item) -> None:
+        if table_item.column() != 0:
+            return
+        item = self.items.get(table_item.data(Qt.ItemDataRole.UserRole))
+        if not item:
+            return
+        enabled = table_item.checkState() == Qt.CheckState.Checked
+        if item.enabled != enabled:
+            item.enabled = enabled
+            self.database.save_one_off_expense(item)
+            self.changed.emit()
+
+    def load_row(self, row: int, column: int) -> None:
+        item_id = self.table.item(row, 0).data(256)
+        item = self.items.get(item_id)
+        if not item:
+            return
+        self.selected_id = item.id
+        self.name.setText(item.name)
+        self.category.setCurrentText(item.category)
+        self.amount.setValue(item.amount)
+        _set_date(self.due_date, item.due_date)

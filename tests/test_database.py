@@ -1,0 +1,69 @@
+from datetime import date
+import sqlite3
+
+from finance_tracker.database import Database
+from finance_tracker.models import MonthlyIncome, OneOffExpense
+
+
+def test_database_round_trip_and_month_upsert(tmp_path):
+    database = Database(tmp_path / "tracker.db")
+    database.save_monthly_income(MonthlyIncome(None, date(2026, 8, 1), 60_000))
+    database.save_monthly_income(MonthlyIncome(None, date(2026, 8, 1), 65_000))
+    partner_id = database.people()[1].id
+    database.save_monthly_income(
+        MonthlyIncome(None, date(2026, 8, 1), 40_000, person_id=partner_id)
+    )
+    rows = database.monthly_incomes()
+    assert len(rows) == 2
+    assert {row.annual_salary for row in rows} == {65_000, 40_000}
+
+    item_id = database.save_one_off_expense(
+        OneOffExpense(None, "Car", "Transport", 20_000, date(2027, 2, 1))
+    )
+    assert database.one_off_expenses()[0].id == item_id
+    payment = database.one_off_expenses()[0]
+    payment.enabled = False
+    database.save_one_off_expense(payment)
+    assert database.one_off_expenses()[0].enabled is False
+    database.delete("one_off_expenses", item_id)
+    assert database.one_off_expenses() == []
+    database.close()
+
+
+def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
+    path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO settings VALUES ('pay_day', '26');
+        INSERT INTO settings VALUES ('opening_espp_pot', '750');
+        CREATE TABLE monthly_income (
+            id INTEGER PRIMARY KEY, month TEXT UNIQUE, annual_salary REAL,
+            additional_pay REAL, pension_percent REAL, espp_percent REAL,
+            bik_monthly REAL
+        );
+        INSERT INTO monthly_income VALUES (1, '2026-08-01', 80000, 0, 5, 10, 100);
+        CREATE TABLE espp_offerings (
+            id INTEGER PRIMARY KEY, purchase_date TEXT UNIQUE,
+            start_price REAL, end_price REAL
+        );
+        INSERT INTO espp_offerings VALUES (1, '2027-01-31', 100, 120);
+        CREATE TABLE rsu_vests (
+            id INTEGER PRIMARY KEY, vest_date TEXT, shares REAL,
+            share_price REAL, note TEXT
+        );
+        INSERT INTO rsu_vests VALUES (1, '2026-11-15', 45, 120, 'Tranche');
+        """
+    )
+    connection.close()
+
+    database = Database(path)
+    people = database.people()
+    assert len(people) == 2
+    assert people[0].pay_day == 26
+    assert database.monthly_incomes()[0].person_id == people[0].id
+    assert database.espp_offerings()[0].offering_start_date == date(2026, 8, 1)
+    assert database.rsu_vests()[0].shares == 45
+    assert database.get_setting(f"opening_espp_pot_{people[0].id}", "0") == "750"
+    database.close()

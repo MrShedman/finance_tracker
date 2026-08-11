@@ -1,0 +1,78 @@
+# Finance Tracker
+
+A local PySide6 application for forecasting UK employment income, ESPP and RSU
+vests alongside recurring and one-off spending. All data is stored in a small
+SQLite database on your computer.
+
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB)
+![UI](https://img.shields.io/badge/UI-PySide6-41CD52)
+
+## Run it
+
+Run the application directly from this checkout. It does not need to be
+installed as a package:
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install PySide6
+python run.py
+```
+
+To keep using the existing `.venv`, run `.venv/bin/python run.py` instead.
+
+If macOS reports that it cannot find the `cocoa` platform plugin, clear the
+filesystem `hidden` flag inherited by some `.venv` installations, then retry:
+
+```bash
+chflags -R nohidden .venv
+.venv/bin/python run.py
+```
+
+The launcher also repairs that flag on Qt plugin files when it can do so.
+
+The database is stored as `finance_tracker.db` in this source folder. Its exact
+path is printed in the terminal and shown at the bottom of the window.
+
+## How the forecast works
+
+- Add a monthly pay plan containing annual salary, extra pay for that month,
+  monthly BIK, pension percentage and ESPP percentage. Choose the relevant
+  household member; each person's plan carries forward independently.
+- Pay is forecast on each person's selected pay day, with Income Tax and NI
+  estimated separately. Pension is assumed to be salary
+  sacrifice against base salary. ESPP is assumed to be an after-tax deduction
+  against base salary. BIK affects Income Tax but is not paid as cash and is not
+  charged employee Class 1 NI.
+- Enter one current company share price, its as-of date and an expected annual
+  appreciation rate. Future and earlier assumed prices use compound growth.
+- Add an ESPP offering start and purchase date. The purchase price is 85% of the
+  lower projected price on those dates. January and July purchases infer the
+  usual August and February offering starts.
+- Add RSU vests with only the employee, vest date and share count. Their future
+  price is projected automatically and their net value is estimated after
+  marginal Income Tax and employee NI.
+- Recurring expenses use a next-due date and a frequency in months (1 for
+  monthly, 12 for yearly). One-off expenses occur on their due date. Use the
+  checkbox beside either kind of payment to include or exclude it instantly
+  without deleting its details.
+- The chart starts at zero and plots the cumulative change from every forecast
+  event. Hover over a point for its breakdown.
+
+The tax estimator uses 2026/27 standard Personal Allowance, non-savings Income
+Tax bands, and employee Class 1 category A NI thresholds. England/Wales/Northern
+Ireland and Scottish bands are supported. It is a planning estimate, not a full
+PAYE implementation: tax codes, student loans, pension annual allowances,
+capital gains, employer withholding mechanics and scheme-specific rules are not
+modelled.
+
+Official assumptions:
+
+- [Income Tax rates and allowances](https://www.gov.uk/income-tax-rates)
+- [2026/27 employer rates and NI thresholds](https://www.gov.uk/guidance/rates-and-thresholds-for-employers-2026-to-2027)
+
+## Tests
+
+```bash
+python -m pytest
+```

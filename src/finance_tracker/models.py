@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+
+@dataclass(slots=True)
+class Person:
+    id: int | None
+    name: str
+    tax_region: str
+    pay_day: int = 28
+    is_primary: bool = False
+
+
+@dataclass(slots=True)
+class StockAssumption:
+    company_name: str
+    current_price: float
+    price_date: date
+    annual_appreciation: float = 0.0
+
+
+@dataclass(slots=True)
+class MonthlyIncome:
+    id: int | None
+    month: date
+    annual_salary: float
+    additional_pay: float = 0.0
+    pension_percent: float = 0.0
+    espp_percent: float = 0.0
+    bik_monthly: float = 0.0
+    person_id: int | None = None
+
+
+@dataclass(slots=True)
+class EsppOffering:
+    id: int | None
+    person_id: int
+    offering_start_date: date
+    purchase_date: date
+
+
+@dataclass(slots=True)
+class RsuVest:
+    id: int | None
+    person_id: int
+    vest_date: date
+    shares: float
+    note: str = ""
+
+
+@dataclass(slots=True)
+class RecurringExpense:
+    id: int | None
+    name: str
+    category: str
+    amount: float
+    frequency_months: int
+    next_due: date
+    enabled: bool = True
+
+
+@dataclass(slots=True)
+class OneOffExpense:
+    id: int | None
+    name: str
+    category: str
+    amount: float
+    due_date: date
+    enabled: bool = True
+
+
+@dataclass(slots=True)
+class PayBreakdown:
+    gross_cash: float
+    pension: float
+    taxable_income: float
+    income_tax: float
+    national_insurance: float
+    espp: float
+    net_cash: float
+
+
+@dataclass(slots=True)
+class ForecastEvent:
+    event_date: date
+    label: str
+    category: str
+    amount: float
+    detail: str = ""
+    cumulative: float = 0.0
+    person_id: int | None = None
