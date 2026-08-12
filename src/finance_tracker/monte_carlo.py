@@ -8,7 +8,13 @@ from datetime import date
 
 import numpy as np
 
-from .forecast import ForecastInputs, add_months, build_forecast, projected_stock_price
+from .forecast import (
+    ForecastInputs,
+    add_months,
+    build_forecast,
+    forecast_end,
+    projected_stock_price,
+)
 
 
 class SimulationCancelled(Exception):
@@ -98,7 +104,7 @@ def run_monte_carlo(
     if simulations < 1:
         raise ValueError("Simulations must be at least 1")
     started = time.perf_counter()
-    end = add_months(start, months)
+    end = forecast_end(start, months)
     equity_dates: list[date] = []
     for offering in inputs.espp_offerings:
         if start <= offering.purchase_date < end:
@@ -107,7 +113,11 @@ def run_monte_carlo(
         vest.vest_date for vest in inputs.rsu_vests if start <= vest.vest_date < end
     )
     price_paths = generate_stock_paths(inputs, equity_dates, simulations, seed)
-    sample_dates = [start, *(add_months(start, index) for index in range(1, months + 1))]
+    first_month = start.replace(day=1)
+    sample_dates = [
+        start,
+        *(add_months(first_month, index) for index in range(1, months + 1)),
+    ]
     outcomes = np.full(
         (simulations, len(sample_dates)),
         inputs.opening_balance,
@@ -132,7 +142,7 @@ def run_monte_carlo(
             cumulative = np.array(
                 [event.cumulative for event in events], dtype=np.float64
             )
-            positions = np.searchsorted(event_ordinals, sample_ordinals, side="right") - 1
+            positions = np.searchsorted(event_ordinals, sample_ordinals, side="left") - 1
             valid = positions >= 0
             valid[0] = False
             outcomes[simulation, valid] = cumulative[positions[valid]]

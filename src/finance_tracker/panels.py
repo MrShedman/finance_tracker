@@ -4,6 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .database import Database
-from .forecast import offering_start_for_purchase, projected_stock_price
+from .forecast import offering_start_for_purchase, pay_date, projected_stock_price
 from .models import (
     CashAccount,
     EsppOffering,
@@ -27,7 +28,13 @@ from .models import (
     RsuVest,
     StockAssumption,
 )
-from .tax import REST_OF_UK, SCOTLAND, calculate_monthly_pay, normalise_tax_code
+from .tax import (
+    REST_OF_UK,
+    SCOTLAND,
+    STUDENT_LOAN_PLANS,
+    calculate_monthly_pay,
+    normalise_tax_code,
+)
 from .ui_helpers import (
     Card,
     button_row,
@@ -73,6 +80,8 @@ class HouseholdPanel(Card):
         self.region_fields: dict[int, QComboBox] = {}
         self.pay_day_fields: dict[int, QSpinBox] = {}
         self.tax_code_fields: dict[int, QLineEdit] = {}
+        self.student_loan_fields: dict[int, QComboBox] = {}
+        self.postgraduate_loan_fields: dict[int, QCheckBox] = {}
         self.selected_cash_id: int | None = None
         self.cash_items: dict[int, CashAccount] = {}
 
@@ -94,15 +103,29 @@ class HouseholdPanel(Card):
             tax_code = QLineEdit(person.tax_code)
             tax_code.setPlaceholderText("1257L")
             tax_code.setMaxLength(12)
+            student_loan = QComboBox()
+            student_loan.addItems(STUDENT_LOAN_PLANS)
+            student_loan.setCurrentText(person.student_loan_plan)
+            postgraduate_loan = QCheckBox("Postgrad")
+            postgraduate_loan.setChecked(person.postgraduate_loan)
+            loan_container = QWidget()
+            loan_layout = QHBoxLayout(loan_container)
+            loan_layout.setContentsMargins(0, 0, 0, 0)
+            loan_layout.setSpacing(6)
+            loan_layout.addWidget(student_loan)
+            loan_layout.addWidget(postgraduate_loan)
             self.name_fields[person.id] = name
             self.region_fields[person.id] = region
             self.pay_day_fields[person.id] = pay_day
             self.tax_code_fields[person.id] = tax_code
+            self.student_loan_fields[person.id] = student_loan
+            self.postgraduate_loan_fields[person.id] = postgraduate_loan
             form.addWidget(role, row, 0)
             form.addWidget(labelled("Name", name), row, 1)
             form.addWidget(labelled("Tax region", region), row, 2)
             form.addWidget(labelled("Tax code", tax_code), row, 3)
-            form.addWidget(labelled("Pay day", pay_day), row, 4)
+            form.addWidget(labelled("Student loans", loan_container), row, 4)
+            form.addWidget(labelled("Pay day", pay_day), row, 5)
         form.setColumnStretch(1, 1)
         form.setColumnStretch(2, 2)
         self.body.addLayout(form)
@@ -157,6 +180,12 @@ class HouseholdPanel(Card):
                 self.tax_code_fields[person.id].text()
             )
             self.tax_code_fields[person.id].setText(person.tax_code)
+            person.student_loan_plan = self.student_loan_fields[
+                person.id
+            ].currentText()
+            person.postgraduate_loan = self.postgraduate_loan_fields[
+                person.id
+            ].isChecked()
             self.database.save_person(person)
         self.changed.emit()
 
@@ -274,13 +303,15 @@ class IncomePanel(Card):
         delete.clicked.connect(self.delete)
         self.body.addWidget(controls)
         self.table = standard_table(
-            ["Person", "Month", "Annual salary", "Extra", "BIK/mo", "Est. tax", "Est. NI", "Pension", "ESPP", "Est. net"],
+            ["Person", "Month", "Annual salary", "Extra", "BIK/mo", "Est. tax", "Est. NI", "Loans", "Pension", "ESPP", "Est. net"],
             155,
         )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.cellClicked.connect(self.load_row)
         self.body.addWidget(self.table)
-        note = QLabel("Pension is treated as salary sacrifice; ESPP is an after-tax base-salary deduction.")
+        note = QLabel(
+            "Pension is salary sacrifice; ESPP is after tax. Student-loan deductions are estimated from NI-able monthly earnings."
+        )
         note.setProperty("role", "muted")
         self.body.addWidget(note)
         self.reload()
@@ -334,7 +365,12 @@ class IncomePanel(Card):
         for row, item in enumerate(rows):
             person = people[item.person_id]
             breakdown = calculate_monthly_pay(
-                item, person.tax_region, person.tax_code
+                item,
+                person.tax_region,
+                person.tax_code,
+                pay_date(item.month, person.pay_day),
+                person.student_loan_plan,
+                person.postgraduate_loan,
             )
             values = (
                 person.name,
@@ -344,6 +380,7 @@ class IncomePanel(Card):
                 money(item.bik_monthly),
                 money(breakdown.income_tax),
                 money(breakdown.national_insurance),
+                money(breakdown.student_loan + breakdown.postgraduate_loan),
                 f"{item.pension_percent:g}%",
                 f"{item.espp_percent:g}%",
                 money(breakdown.net_cash),

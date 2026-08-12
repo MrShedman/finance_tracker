@@ -54,6 +54,8 @@ def restore_inputs(snapshot: str) -> ForecastInputs:
             pay_day=row.get("pay_day", 28),
             is_primary=row.get("is_primary", False),
             tax_code=row.get("tax_code", "1257L"),
+            student_loan_plan=row.get("student_loan_plan", "None"),
+            postgraduate_loan=row.get("postgraduate_loan", False),
         )
         for row in payload["people"]
     ]

@@ -41,7 +41,9 @@ path is printed in the terminal and shown at the bottom of the window.
   household member; each person's plan carries forward independently.
 - Pay is forecast on each person's selected pay day, with Income Tax and NI
   estimated separately. Each person can use a PAYE tax code such as `1257L`,
-  `K11`, `0T`, `BR`, `D0`, `D1` or `NT`. Pension is assumed to be salary
+  `K11`, `0T`, `BR`, `D0`, `D1` or `NT`. Published Income Tax, NI and loan
+  thresholds are selected from each payment's tax year; later dates use the
+  most recent complete payroll rules available. Pension is assumed to be salary
   sacrifice against base salary. ESPP is assumed to be an after-tax deduction
   against base salary. BIK affects Income Tax but is not paid as cash and is not
   charged employee Class 1 NI.
@@ -62,7 +64,11 @@ path is printed in the terminal and shown at the bottom of the window.
   forecast then reports closing cash and the first projected cash shortfall.
 - The chart plots cash after every forecast event. Hover over a point for its
   breakdown, or use the table beside it for pay, equity, spending, net change
-  and closing cash in each monthly period.
+  and closing cash in each calendar month. The first displayed month includes
+  events from today onward; later rows run from the 1st to the final day.
+- Select one undergraduate student-loan plan per person, plus an optional
+  postgraduate loan. The published monthly threshold and 9% or 6% deduction
+  are applied to NI-able pay, including bonuses and taxable equity vests.
 - Save the current inputs as named scenario snapshots. Selecting a snapshot
   changes the forecast without overwriting the editable working data below it;
   editing live data returns the forecast to `Working data` automatically.
@@ -71,19 +77,22 @@ path is printed in the terminal and shown at the bottom of the window.
   tax for every path, then shows 10–90% and 25–75% ranges around the median.
   Salary and spending remain fixed so the range represents stock uncertainty.
 
-The tax estimator uses 2026/27 standard Personal Allowance, non-savings Income
-Tax bands, and employee Class 1 category A NI thresholds. England/Wales/Northern
-Ireland and Scottish bands are supported. Numeric allowance codes, K codes and
-common fixed-rate codes are modelled, including the 50% K-code payslip cap. It
-is still a planning estimate rather than a full cumulative PAYE implementation:
-week-1/month-1 reconciliation, student loans, pension annual allowances, capital
-gains, employer withholding mechanics and scheme-specific rules are not modelled.
+The tax estimator stores published 2025/26 and 2026/27 Personal Allowance,
+non-savings Income Tax bands, employee Class 1 category A NI thresholds and
+student-loan thresholds. England/Wales/Northern Ireland and Scottish bands are
+supported. Numeric allowance codes, K codes and common fixed-rate codes are
+modelled, including the 50% K-code payslip cap. It is still a planning estimate
+rather than a full cumulative PAYE implementation: week-1/month-1
+reconciliation, outstanding loan balances and stop notices, pension annual
+allowances, capital gains, employer withholding mechanics and scheme-specific
+rules are not modelled.
 
 Official assumptions:
 
 - [Income Tax rates and allowances](https://www.gov.uk/income-tax-rates)
 - [PAYE tax code meanings](https://www.gov.uk/tax-codes/what-your-tax-code-means)
 - [2026/27 employer rates and NI thresholds](https://www.gov.uk/guidance/rates-and-thresholds-for-employers-2026-to-2027)
+- [Student and postgraduate loan deductions](https://www.gov.uk/guidance/special-rules-for-student-loans)
 
 ## Tests
 

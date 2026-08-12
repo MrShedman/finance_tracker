@@ -44,7 +44,9 @@ class Database:
                 tax_region TEXT NOT NULL,
                 pay_day INTEGER NOT NULL DEFAULT 28,
                 is_primary INTEGER NOT NULL DEFAULT 0,
-                tax_code TEXT NOT NULL DEFAULT '1257L'
+                tax_code TEXT NOT NULL DEFAULT '1257L',
+                student_loan_plan TEXT NOT NULL DEFAULT 'None',
+                postgraduate_loan INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS cash_accounts (
@@ -90,7 +92,7 @@ class Database:
             );
             """
         )
-        self._ensure_people_tax_code_column()
+        self._ensure_people_payroll_columns()
         self._ensure_people()
         self._ensure_cash_account()
         primary_id = self.primary_person().id
@@ -130,10 +132,21 @@ class Database:
                    ADD COLUMN annual_volatility REAL NOT NULL DEFAULT 30"""
             )
 
-    def _ensure_people_tax_code_column(self) -> None:
-        if "tax_code" not in self._table_columns("people"):
+    def _ensure_people_payroll_columns(self) -> None:
+        columns = self._table_columns("people")
+        if "tax_code" not in columns:
             self.connection.execute(
                 "ALTER TABLE people ADD COLUMN tax_code TEXT NOT NULL DEFAULT '1257L'"
+            )
+        if "student_loan_plan" not in columns:
+            self.connection.execute(
+                """ALTER TABLE people ADD COLUMN student_loan_plan
+                   TEXT NOT NULL DEFAULT 'None'"""
+            )
+        if "postgraduate_loan" not in columns:
+            self.connection.execute(
+                """ALTER TABLE people ADD COLUMN postgraduate_loan
+                   INTEGER NOT NULL DEFAULT 0"""
             )
 
     def _ensure_cash_account(self) -> None:
@@ -295,6 +308,8 @@ class Database:
                 pay_day=row["pay_day"],
                 is_primary=bool(row["is_primary"]),
                 tax_code=row["tax_code"],
+                student_loan_plan=row["student_loan_plan"],
+                postgraduate_loan=bool(row["postgraduate_loan"]),
             )
             for row in rows
         ]
@@ -307,13 +322,16 @@ class Database:
             raise ValueError("A saved person must have an id")
         self.connection.execute(
             """UPDATE people SET name = ?, tax_region = ?, pay_day = ?,
-               is_primary = ?, tax_code = ? WHERE id = ?""",
+               is_primary = ?, tax_code = ?, student_loan_plan = ?,
+               postgraduate_loan = ? WHERE id = ?""",
             (
                 person.name,
                 person.tax_region,
                 person.pay_day,
                 int(person.is_primary),
                 person.tax_code,
+                person.student_loan_plan,
+                int(person.postgraduate_loan),
                 person.id,
             ),
         )

@@ -12,6 +12,8 @@ class Person:
     pay_day: int = 28
     is_primary: bool = False
     tax_code: str = "1257L"
+    student_loan_plan: str = "None"
+    postgraduate_loan: bool = False
 
 
 @dataclass(slots=True)
@@ -97,6 +99,8 @@ class PayBreakdown:
     income_tax: float
     national_insurance: float
     espp: float
+    student_loan: float
+    postgraduate_loan: float
     net_cash: float
 
 

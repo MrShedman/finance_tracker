@@ -26,6 +26,7 @@ from .forecast import (
     add_months,
     build_forecast,
     first_negative_date,
+    forecast_end,
     lowest_cash_point,
     monthly_forecast_rows,
 )
@@ -39,6 +40,7 @@ from .panels import (
 )
 from .scenario_store import restore_inputs, snapshot_inputs
 from .simulation_worker import MonteCarloWorker
+from .tax import uses_carried_forward_rules
 from .ui_helpers import Card, SummaryPill, labelled, money, standard_table, table_item
 
 
@@ -56,7 +58,7 @@ class MainWindow(QMainWindow):
         self._current_events = []
         self._active_inputs: ForecastInputs | None = None
         self._forecast_start = date.today()
-        self._forecast_end = add_months(self._forecast_start, 12)
+        self._forecast_end = forecast_end(self._forecast_start, 12)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -145,7 +147,7 @@ class MainWindow(QMainWindow):
         self.chart = CashFlowChart()
         forecast_visuals.addWidget(self.chart, 3)
         self.monthly_table = standard_table(
-            ["Period", "Pay", "Equity", "Spend", "Net", "Closing"],
+            ["Month", "Pay", "Equity", "Spend", "Net", "Closing"],
             285,
         )
         self.monthly_table.setMinimumWidth(470)
@@ -185,12 +187,10 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(1, 1)
         root.addLayout(grid)
 
-        footer = QLabel(
-            "Planning estimate using 2026/27 standard UK rates and simplified PAYE tax-code treatment · not tax advice"
-        )
-        footer.setProperty("role", "muted")
-        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(footer)
+        self.footer = QLabel()
+        self.footer.setProperty("role", "muted")
+        self.footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.footer)
 
         self.statusBar().showMessage(f"Data: {database.path}")
         self._reload_scenarios()
@@ -290,7 +290,7 @@ class MainWindow(QMainWindow):
         months = int(self.horizon.currentData())
         inputs = self._forecast_inputs()
         events = build_forecast(inputs, start, months)
-        end = add_months(start, months)
+        end = forecast_end(start, months)
         self._active_inputs = inputs
         self._current_events = events
         self._forecast_start = start
@@ -302,6 +302,7 @@ class MainWindow(QMainWindow):
             inputs.opening_balance,
         )
         self._populate_monthly_table(events, inputs, start, months)
+        self._update_rules_note(start, end)
 
         closing = events[-1].cumulative if events else inputs.opening_balance
         pay = sum(item.amount for item in events if item.category == "Income")
@@ -340,6 +341,19 @@ class MainWindow(QMainWindow):
         self.runway_summary.value.setStyleSheet(
             f"color: {'#5DE3A1' if shortfall_date is None else '#FF7C83'};"
         )
+
+    def _update_rules_note(self, start: date, end: date) -> None:
+        carried_forward = uses_carried_forward_rules(end)
+        note = (
+            "Published payroll rules are selected by payment date"
+            + (
+                "; later unpublished thresholds use the latest available year"
+                if carried_forward
+                else ""
+            )
+            + " · simplified PAYE estimate · not tax advice"
+        )
+        self.footer.setText(note)
 
     def _populate_monthly_table(
         self,
@@ -383,7 +397,7 @@ class MainWindow(QMainWindow):
         self.monthly_table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
             values = (
-                row.period_start.strftime("%d %b %y"),
+                row.period_start.strftime("%b %Y"),
                 money(row.income),
                 money(row.equity),
                 money(row.spending),

@@ -166,3 +166,26 @@ def test_opening_cash_flows_through_forecast_and_monthly_rows():
     assert rows[0].net_change == -500
     assert rows[0].closing_balance == 500
     assert first_negative_date(events) == date(2026, 1, 10)
+
+
+def test_monthly_table_uses_calendar_months_from_the_first():
+    inputs = ForecastInputs(
+        monthly_incomes=[],
+        espp_offerings=[],
+        rsu_vests=[],
+        recurring_expenses=[],
+        one_off_expenses=[
+            OneOffExpense(None, "August", "Other", 50, date(2026, 8, 20)),
+            OneOffExpense(None, "September", "Other", 75, date(2026, 9, 30)),
+        ],
+        people=[PERSON, PARTNER],
+        stock=STOCK,
+        opening_balance=1_000,
+    )
+    forecast = build_forecast(inputs, date(2026, 8, 12), 2)
+    rows = monthly_forecast_rows(forecast, date(2026, 8, 12), 2, 1_000)
+    assert [row.period_start for row in rows] == [
+        date(2026, 8, 1),
+        date(2026, 9, 1),
+    ]
+    assert [row.spending for row in rows] == [50, 75]

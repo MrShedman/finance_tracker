@@ -11,6 +11,9 @@ from finance_tracker.tax import (
     monthly_national_insurance,
     normalise_tax_code,
     personal_allowance,
+    postgraduate_loan_deduction,
+    rules_for_date,
+    student_loan_deduction,
 )
 
 
@@ -73,3 +76,32 @@ def test_k_code_monthly_tax_is_capped_at_half_of_gross_pay():
     plan = MonthlyIncome(None, date(2026, 8, 1), annual_salary=12_000)
     pay = calculate_monthly_pay(plan, tax_code="K9999")
     assert pay.income_tax == 500
+
+
+def test_tax_rules_are_selected_from_the_payment_tax_year():
+    assert rules_for_date(date(2026, 4, 5)).tax_year == 2025
+    assert rules_for_date(date(2026, 4, 6)).tax_year == 2026
+    income = 12_570 + 3_000
+    old_tax = annual_income_tax(income, SCOTLAND, payment_date=date(2026, 4, 5))
+    new_tax = annual_income_tax(income, SCOTLAND, payment_date=date(2026, 4, 6))
+    assert old_tax != new_tax
+
+
+def test_student_and_postgraduate_loan_deductions_use_yearly_thresholds():
+    assert student_loan_deduction(3_000, "Plan 2", date(2026, 4, 5)) == 56
+    assert student_loan_deduction(3_000, "Plan 2", date(2026, 4, 6)) == 49
+    assert student_loan_deduction(3_000, "Plan 5", date(2026, 4, 5)) == 0
+    assert student_loan_deduction(3_000, "Plan 5", date(2026, 4, 6)) == 82
+    assert postgraduate_loan_deduction(3_000, True, date(2026, 4, 6)) == 75
+
+
+def test_monthly_pay_includes_both_loan_types():
+    plan = MonthlyIncome(None, date(2026, 8, 1), annual_salary=36_000)
+    pay = calculate_monthly_pay(
+        plan,
+        payment_date=date(2026, 8, 28),
+        student_loan_plan="Plan 2",
+        postgraduate_loan=True,
+    )
+    assert pay.student_loan == 49
+    assert pay.postgraduate_loan == 75

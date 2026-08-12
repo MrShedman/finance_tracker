@@ -15,7 +15,13 @@ from .models import (
     RsuVest,
     StockAssumption,
 )
-from .tax import annual_income_tax, calculate_monthly_pay, monthly_national_insurance
+from .tax import (
+    annual_income_tax,
+    calculate_monthly_pay,
+    monthly_national_insurance,
+    postgraduate_loan_deduction,
+    student_loan_deduction,
+)
 
 
 def add_months(value: date, months: int) -> date:
@@ -24,6 +30,10 @@ def add_months(value: date, months: int) -> date:
     month = zero_month + 1
     day = min(value.day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
+
+
+def forecast_end(start: date, months: int) -> date:
+    return add_months(start.replace(day=1), months)
 
 
 def pay_date(month: date, preferred_day: int) -> date:
@@ -102,13 +112,15 @@ def monthly_forecast_rows(
 ) -> list[MonthlyForecastRow]:
     rows: list[MonthlyForecastRow] = []
     closing_balance = opening_balance
+    first_month = start.replace(day=1)
     for index in range(months):
-        period_start = add_months(start, index)
-        period_end = add_months(start, index + 1)
+        period_start = add_months(first_month, index)
+        period_end = add_months(first_month, index + 1)
+        event_start = max(start, period_start)
         period_events = [
             event
             for event in events
-            if period_start <= event.event_date < period_end
+            if event_start <= event.event_date < period_end
         ]
         income = sum(
             event.amount for event in period_events if event.category == "Income"
@@ -160,7 +172,7 @@ def build_forecast(
     start: date,
     months: int = 12,
 ) -> list[ForecastEvent]:
-    end = add_months(start, months)
+    end = forecast_end(start, months)
     people = {person.id: person for person in inputs.people if person.id is not None}
     primary_id = inputs.people[0].id if inputs.people else None
     plans_by_person: dict[int, list[MonthlyIncome]] = defaultdict(list)
@@ -209,7 +221,12 @@ def build_forecast(
             plan = value
             assert isinstance(plan, MonthlyIncome)
             breakdown = calculate_monthly_pay(
-                plan, person.tax_region, person.tax_code
+                plan,
+                person.tax_region,
+                person.tax_code,
+                action_date,
+                person.student_loan_plan,
+                person.postgraduate_loan,
             )
             new_pots[person_id] += breakdown.espp
             events.append(
@@ -223,6 +240,7 @@ def build_forecast(
                         f"£{breakdown.income_tax:,.2f} · NI "
                         f"£{breakdown.national_insurance:,.2f} · pension "
                         f"£{breakdown.pension:,.2f} · ESPP £{breakdown.espp:,.2f}"
+                        f" · loans £{breakdown.student_loan + breakdown.postgraduate_loan:,.2f}"
                     ),
                     person_id=person_id,
                 )
@@ -294,10 +312,12 @@ def build_forecast(
                 base_annual + previous_rsu + gross_value,
                 person.tax_region,
                 person.tax_code,
+                action_date,
             ) - annual_income_tax(
                 base_annual + previous_rsu,
                 person.tax_region,
                 person.tax_code,
+                action_date,
             )
             rsu_taxable_by_year[year_key] += gross_value
 
@@ -307,17 +327,48 @@ def build_forecast(
             month_key = (person_id, action_date.year, action_date.month)
             prior_vests = rsu_ni_by_month[month_key]
             national_insurance = monthly_national_insurance(
-                ni_base + prior_vests + gross_value
-            ) - monthly_national_insurance(ni_base + prior_vests)
+                ni_base + prior_vests + gross_value,
+                payment_date=action_date,
+            ) - monthly_national_insurance(
+                ni_base + prior_vests,
+                payment_date=action_date,
+            )
+            student_loan = student_loan_deduction(
+                ni_base + prior_vests + gross_value,
+                person.student_loan_plan,
+                action_date,
+            ) - student_loan_deduction(
+                ni_base + prior_vests,
+                person.student_loan_plan,
+                action_date,
+            )
+            postgraduate_loan = postgraduate_loan_deduction(
+                ni_base + prior_vests + gross_value,
+                person.postgraduate_loan,
+                action_date,
+            ) - postgraduate_loan_deduction(
+                ni_base + prior_vests,
+                person.postgraduate_loan,
+                action_date,
+            )
             rsu_ni_by_month[month_key] += gross_value
         else:
             income_tax = 0.0
             national_insurance = 0.0
-        net_value = gross_value - income_tax - national_insurance
+            student_loan = 0.0
+            postgraduate_loan = 0.0
+        net_value = (
+            gross_value
+            - income_tax
+            - national_insurance
+            - student_loan
+            - postgraduate_loan
+        )
         note = f" · {vest.note}" if vest.note else ""
         detail = (
             f"{vest.shares:g} shares × estimated £{share_price:,.2f}; "
-            f"estimated tax/NI £{income_tax + national_insurance:,.2f}{note}"
+            f"estimated tax/NI £{income_tax + national_insurance:,.2f}; "
+            f"loans £{student_loan + postgraduate_loan:,.2f}{note}"
             if share_price > 0
             else "Set the current company share price"
         )

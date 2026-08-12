@@ -20,8 +20,13 @@ def test_database_round_trip_and_month_upsert(tmp_path):
     )
     partner = database.people()[1]
     partner.tax_code = "K11"
+    partner.student_loan_plan = "Plan 2"
+    partner.postgraduate_loan = True
     database.save_person(partner)
-    assert database.people()[1].tax_code == "K11"
+    saved_partner = database.people()[1]
+    assert saved_partner.tax_code == "K11"
+    assert saved_partner.student_loan_plan == "Plan 2"
+    assert saved_partner.postgraduate_loan is True
     rows = database.monthly_incomes()
     assert len(rows) == 2
     assert {row.annual_salary for row in rows} == {65_000, 40_000}
@@ -99,6 +104,8 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
     assert len(people) == 2
     assert people[0].pay_day == 26
     assert people[0].tax_code == "1257L"
+    assert people[0].student_loan_plan == "None"
+    assert people[0].postgraduate_loan is False
     assert database.cash_accounts()[0].name == "Current and savings"
     assert database.monthly_incomes()[0].person_id == people[0].id
     assert database.espp_offerings()[0].offering_start_date == date(2026, 8, 1)

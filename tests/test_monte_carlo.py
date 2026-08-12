@@ -107,3 +107,23 @@ def test_simulation_reports_cash_shortfall_from_opening_balance():
     assert result.p50[0] == 100
     assert result.terminal_median == -100
     assert result.probability_cash_shortfall == 100
+
+
+def test_monte_carlo_samples_calendar_month_boundaries():
+    inputs = stock_only_inputs(
+        StockAssumption("ACME", 100, date(2026, 1, 1), 0, 0)
+    )
+    inputs.opening_balance = 1_000
+    inputs.one_off_expenses = [
+        OneOffExpense(None, "Month end", "Other", 100, date(2026, 8, 31)),
+        OneOffExpense(None, "Next month", "Other", 200, date(2026, 9, 1)),
+    ]
+    result = run_monte_carlo(
+        inputs, date(2026, 8, 12), months=2, simulations=5
+    )
+    assert result.dates == [
+        date(2026, 8, 12),
+        date(2026, 9, 1),
+        date(2026, 10, 1),
+    ]
+    assert result.p50 == [1_000, 900, 700]
