@@ -23,7 +23,18 @@ def test_forecast_inputs_snapshot_round_trip():
             OneOffExpense(None, "Car", "Transport", 20_000, date(2027, 2, 1))
         ],
         people=[Person(1, "Me", REST_OF_UK, 28, True, "K11", "Plan 2", True)],
-        stock=StockAssumption("ACME", 100, date(2026, 8, 1), 8, 30),
+        stock=StockAssumption(
+            "ACME",
+            75,
+            date(2026, 8, 1),
+            8,
+            30,
+            ticker="ACME",
+            quote_currency="USD",
+            native_price=100,
+            fx_rate_to_gbp=0.75,
+            history_years=5,
+        ),
         opening_espp_pots={1: 900},
         opening_balance=12_500,
     )
@@ -37,3 +48,6 @@ def test_forecast_inputs_snapshot_round_trip():
     assert restored.one_off_expenses[0].due_date == date(2027, 2, 1)
     assert restored.opening_espp_pots == {1: 900}
     assert restored.opening_balance == 12_500
+    assert restored.stock.ticker == "ACME"
+    assert restored.stock.quote_currency == "USD"
+    assert restored.stock.history_years == 5

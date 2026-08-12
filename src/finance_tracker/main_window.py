@@ -557,6 +557,12 @@ class MainWindow(QMainWindow):
             )
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.equity_panel.stop_market_fetch():
+            self.statusBar().showMessage(
+                "Waiting for the market-data download to finish before closing…"
+            )
+            event.ignore()
+            return
         if self._simulation_thread and self._simulation_thread.isRunning():
             self._simulation_thread.requestInterruption()
             self._simulation_thread.quit()

@@ -15,7 +15,7 @@ installed as a package:
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install PySide6 numpy
+python -m pip install PySide6 numpy yfinance
 python run.py
 ```
 
@@ -47,9 +47,13 @@ path is printed in the terminal and shown at the bottom of the window.
   sacrifice against base salary. ESPP is assumed to be an after-tax deduction
   against base salary. BIK affects Income Tax but is not paid as cash and is not
   charged employee Class 1 NI.
-- Enter one current company share price, its as-of date, an expected annual
-  appreciation rate and annual volatility. Future and earlier baseline prices
-  use compound growth.
+- Enter a Yahoo Finance ticker and fetch its latest available price plus 1, 3
+  or 5 years of adjusted daily history. Stock prices quoted outside GBP are
+  converted using current and historical Yahoo FX data; London prices reported
+  in pence are converted to pounds. The calculated annual volatility therefore
+  includes both stock and exchange-rate movement relevant to a GBP household.
+  The downloaded history is cached in the local database. Manual GBP price,
+  as-of date, appreciation and volatility inputs remain available offline.
 - Add an ESPP offering start and purchase date. The purchase price is 85% of the
   lower projected price on those dates. January and July purchases infer the
   usual August and February offering starts.

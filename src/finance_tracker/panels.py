@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPushButton,
     QSpinBox,
     QWidget,
 )
@@ -28,6 +29,8 @@ from .models import (
     RsuVest,
     StockAssumption,
 )
+from .market_data import MarketDataResult
+from .market_data_worker import MarketDataWorker
 from .tax import (
     REST_OF_UK,
     SCOTLAND,
@@ -406,15 +409,31 @@ class EquityPanel(Card):
     changed = Signal()
 
     def __init__(self, database: Database) -> None:
-        super().__init__("Company equity", "One price assumption drives future ESPP purchases and RSU vests.")
+        super().__init__(
+            "Company equity",
+            "Fetch a ticker in its listing currency; the stored forecast price and volatility are converted to GBP.",
+        )
         self.database = database
         self.selected_espp_id: int | None = None
         self.selected_rsu_id: int | None = None
         self.espp_items: dict[int, EsppOffering] = {}
         self.rsu_items: dict[int, RsuVest] = {}
+        self._market_thread: QThread | None = None
+        self._market_worker: MarketDataWorker | None = None
 
         stock = database.stock_assumption()
         self.company_name = QLineEdit(stock.company_name)
+        self.ticker = QLineEdit(stock.ticker)
+        self.ticker.setPlaceholderText("e.g. MSFT or TSCO.L")
+        self.ticker.setMaximumWidth(170)
+        self.history_years = QComboBox()
+        for years in (1, 3, 5):
+            self.history_years.addItem(f"{years} year" if years == 1 else f"{years} years", years)
+        history_index = self.history_years.findData(stock.history_years)
+        self.history_years.setCurrentIndex(max(0, history_index))
+        self.fetch_market_button = QPushButton("Fetch market data")
+        self.fetch_market_button.setProperty("role", "primary")
+        self.fetch_market_button.clicked.connect(self.fetch_market_data)
         self.current_price = money_spin()
         self.current_price.setValue(stock.current_price)
         self.price_date = date_edit()
@@ -426,17 +445,24 @@ class EquityPanel(Card):
         stock_form = QGridLayout()
         stock_form.setContentsMargins(0, 0, 0, 0)
         stock_form.setHorizontalSpacing(8)
-        stock_form.addWidget(labelled("Company / ticker", self.company_name), 0, 0)
-        stock_form.addWidget(labelled("Current price", self.current_price), 0, 1)
-        stock_form.addWidget(labelled("Price as of", self.price_date), 0, 2)
-        stock_form.addWidget(labelled("Average appreciation", self.appreciation), 0, 3)
-        stock_form.addWidget(labelled("Annual volatility", self.volatility), 0, 4)
+        stock_form.addWidget(labelled("Company", self.company_name), 0, 0, 1, 2)
+        stock_form.addWidget(labelled("Yahoo ticker", self.ticker), 0, 2)
+        stock_form.addWidget(labelled("Price history", self.history_years), 0, 3)
+        stock_form.addWidget(self.fetch_market_button, 0, 4, alignment=Qt.AlignmentFlag.AlignBottom)
+        stock_form.addWidget(labelled("Current price (GBP)", self.current_price), 1, 0)
+        stock_form.addWidget(labelled("Price as of", self.price_date), 1, 1)
+        stock_form.addWidget(labelled("Average appreciation", self.appreciation), 1, 2)
+        stock_form.addWidget(labelled("Annual volatility", self.volatility), 1, 3)
         self.body.addLayout(stock_form)
         stock_controls, save_stock, _, _ = button_row("Save stock assumption")
         stock_controls.layout().itemAt(1).widget().hide()
         stock_controls.layout().itemAt(3).widget().hide()
         save_stock.clicked.connect(self.save_stock)
         self.body.addWidget(stock_controls)
+        self.market_status = QLabel(self._saved_market_status(stock))
+        self.market_status.setProperty("role", "muted")
+        self.market_status.setWordWrap(True)
+        stock_controls.layout().insertWidget(2, self.market_status, 1)
 
         self.owner = QComboBox()
         self.opening_pot = money_spin()
@@ -515,17 +541,132 @@ class EquityPanel(Card):
         if self.current_price.value() <= 0:
             QMessageBox.information(self, "Share price needed", "Enter the current company share price.")
             return
+        previous = self.database.stock_assumption()
+        ticker = self.ticker.text().strip().upper()
+        price_date = qdate_to_date(self.price_date.date())
+        same_market_quote = bool(
+            ticker
+            and ticker == previous.ticker
+            and abs(self.current_price.value() - previous.current_price) < 0.005
+            and price_date == previous.price_date
+        )
         self.database.save_stock_assumption(
             StockAssumption(
                 self.company_name.text().strip() or "Company stock",
                 self.current_price.value(),
-                qdate_to_date(self.price_date.date()),
+                price_date,
                 self.appreciation.value(),
                 self.volatility.value(),
+                ticker=ticker,
+                quote_currency=previous.quote_currency if same_market_quote else "GBP",
+                native_price=previous.native_price if same_market_quote else self.current_price.value(),
+                fx_rate_to_gbp=previous.fx_rate_to_gbp if same_market_quote else 1.0,
+                history_years=int(self.history_years.currentData()),
             )
+        )
+        self.market_status.setText(
+            self._saved_market_status(self.database.stock_assumption())
         )
         self.reload()
         self.changed.emit()
+
+    def fetch_market_data(self) -> None:
+        ticker = self.ticker.text().strip().upper()
+        if not ticker:
+            self.market_status.setText("Enter a Yahoo Finance ticker first.")
+            return
+        if self._market_thread and self._market_thread.isRunning():
+            return
+        thread = QThread(self)
+        worker = MarketDataWorker(ticker, int(self.history_years.currentData()))
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._market_data_finished)
+        worker.failed.connect(self._market_data_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        thread.finished.connect(self._market_thread_finished)
+        thread.finished.connect(thread.deleteLater)
+        self._market_thread = thread
+        self._market_worker = worker
+        self.fetch_market_button.setEnabled(False)
+        self.fetch_market_button.setText("Fetching…")
+        self.market_status.setText(
+            f"Downloading {int(self.history_years.currentData())} years of {ticker} prices and live GBP conversion…"
+        )
+        thread.start()
+
+    def _market_data_finished(self, result: MarketDataResult) -> None:
+        self.current_price.setValue(result.gbp_price)
+        _set_date(self.price_date, result.price_date)
+        self.volatility.setValue(result.annual_volatility)
+        self.ticker.setText(result.ticker)
+        self.database.replace_stock_price_history(result.ticker, result.history)
+        self.database.save_stock_assumption(
+            StockAssumption(
+                company_name=self.company_name.text().strip() or result.ticker,
+                current_price=result.gbp_price,
+                price_date=result.price_date,
+                annual_appreciation=self.appreciation.value(),
+                annual_volatility=result.annual_volatility,
+                ticker=result.ticker,
+                quote_currency=result.quote_currency,
+                native_price=result.native_price,
+                fx_rate_to_gbp=result.fx_rate_to_gbp,
+                history_years=result.history_years,
+            )
+        )
+        self.market_status.setText(self._market_result_status(result))
+        self.reload()
+        self.changed.emit()
+
+    def _market_data_failed(self, message: str) -> None:
+        self.market_status.setText(
+            f"Market update failed: {message} Manual GBP inputs are unchanged."
+        )
+
+    def _market_thread_finished(self) -> None:
+        self._market_thread = None
+        self._market_worker = None
+        self.fetch_market_button.setEnabled(True)
+        self.fetch_market_button.setText("Fetch market data")
+
+    @staticmethod
+    def _market_result_status(result: MarketDataResult) -> str:
+        native = f"{result.native_price:,.2f} {result.quote_currency}"
+        conversion = (
+            "100 GBp = £1"
+            if result.quote_currency == "GBp" or result.quote_currency.upper() == "GBX"
+            else (
+                "already quoted in GBP"
+                if result.fx_rate_to_gbp == 1.0
+                else f"live FX {result.fx_rate_to_gbp:.6f} GBP/{result.quote_currency}"
+            )
+        )
+        return (
+            f"{result.ticker}: {native} → £{result.gbp_price:,.2f} ({conversion}) · "
+            f"{result.history_years}y GBP volatility {result.annual_volatility:.2f}% · "
+            f"as of {result.price_date:%d %b %Y}"
+        )
+
+    @staticmethod
+    def _saved_market_status(stock: StockAssumption) -> str:
+        if not stock.ticker:
+            return "Manual GBP price. Enter a ticker to retrieve the latest price and volatility."
+        native = f"{stock.native_price:,.2f} {stock.quote_currency}"
+        return (
+            f"Saved {stock.ticker}: {native} → £{stock.current_price:,.2f} · "
+            f"{stock.history_years}y history · as of {stock.price_date:%d %b %Y}"
+        )
+
+    def stop_market_fetch(self) -> bool:
+        if not self._market_thread or not self._market_thread.isRunning():
+            return True
+        self._market_thread.requestInterruption()
+        self._market_thread.quit()
+        return self._market_thread.wait(5_000)
 
     def infer_offering_start(self, value: QDate) -> None:
         start = offering_start_for_purchase(value.toPython())

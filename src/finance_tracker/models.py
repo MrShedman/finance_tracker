@@ -39,6 +39,20 @@ class StockAssumption:
     price_date: date
     annual_appreciation: float = 0.0
     annual_volatility: float = 30.0
+    ticker: str = ""
+    quote_currency: str = "GBP"
+    native_price: float = 0.0
+    fx_rate_to_gbp: float = 1.0
+    history_years: int = 3
+
+
+@dataclass(slots=True)
+class StockPrice:
+    ticker: str
+    price_date: date
+    native_close: float
+    gbp_close: float
+    fx_rate_to_gbp: float
 
 
 @dataclass(slots=True)

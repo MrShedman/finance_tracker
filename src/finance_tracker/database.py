@@ -15,6 +15,7 @@ from .models import (
     RsuVest,
     SavedScenario,
     StockAssumption,
+    StockPrice,
 )
 from .tax import REST_OF_UK
 
@@ -69,7 +70,21 @@ class Database:
                 current_price REAL NOT NULL DEFAULT 0,
                 price_date TEXT NOT NULL,
                 annual_appreciation REAL NOT NULL DEFAULT 0,
-                annual_volatility REAL NOT NULL DEFAULT 30
+                annual_volatility REAL NOT NULL DEFAULT 30,
+                ticker TEXT NOT NULL DEFAULT '',
+                quote_currency TEXT NOT NULL DEFAULT 'GBP',
+                native_price REAL NOT NULL DEFAULT 0,
+                fx_rate_to_gbp REAL NOT NULL DEFAULT 1,
+                history_years INTEGER NOT NULL DEFAULT 3
+            );
+
+            CREATE TABLE IF NOT EXISTS stock_price_history (
+                ticker TEXT NOT NULL,
+                price_date TEXT NOT NULL,
+                native_close REAL NOT NULL,
+                gbp_close REAL NOT NULL,
+                fx_rate_to_gbp REAL NOT NULL,
+                PRIMARY KEY(ticker, price_date)
             );
 
             CREATE TABLE IF NOT EXISTS recurring_expenses (
@@ -110,6 +125,7 @@ class Database:
         self._ensure_rsu_table(primary_id)
         self._ensure_expense_enabled_columns()
         self._ensure_stock_volatility_column()
+        self._ensure_stock_market_columns()
         self.connection.execute(
             """INSERT OR IGNORE INTO stock_assumptions(
                    id, company_name, current_price, price_date, annual_appreciation
@@ -131,6 +147,21 @@ class Database:
                 """ALTER TABLE stock_assumptions
                    ADD COLUMN annual_volatility REAL NOT NULL DEFAULT 30"""
             )
+
+    def _ensure_stock_market_columns(self) -> None:
+        columns = self._table_columns("stock_assumptions")
+        additions = {
+            "ticker": "TEXT NOT NULL DEFAULT ''",
+            "quote_currency": "TEXT NOT NULL DEFAULT 'GBP'",
+            "native_price": "REAL NOT NULL DEFAULT 0",
+            "fx_rate_to_gbp": "REAL NOT NULL DEFAULT 1",
+            "history_years": "INTEGER NOT NULL DEFAULT 3",
+        }
+        for column, definition in additions.items():
+            if column not in columns:
+                self.connection.execute(
+                    f"ALTER TABLE stock_assumptions ADD COLUMN {column} {definition}"
+                )
 
     def _ensure_people_payroll_columns(self) -> None:
         columns = self._table_columns("people")
@@ -416,12 +447,19 @@ class Database:
             price_date=date.fromisoformat(row["price_date"]),
             annual_appreciation=row["annual_appreciation"],
             annual_volatility=row["annual_volatility"],
+            ticker=row["ticker"],
+            quote_currency=row["quote_currency"],
+            native_price=row["native_price"],
+            fx_rate_to_gbp=row["fx_rate_to_gbp"],
+            history_years=row["history_years"],
         )
 
     def save_stock_assumption(self, item: StockAssumption) -> None:
         self.connection.execute(
             """UPDATE stock_assumptions SET company_name = ?, current_price = ?,
-               price_date = ?, annual_appreciation = ?, annual_volatility = ?
+               price_date = ?, annual_appreciation = ?, annual_volatility = ?,
+               ticker = ?, quote_currency = ?, native_price = ?,
+               fx_rate_to_gbp = ?, history_years = ?
                WHERE id = 1""",
             (
                 item.company_name,
@@ -429,9 +467,54 @@ class Database:
                 item.price_date.isoformat(),
                 item.annual_appreciation,
                 item.annual_volatility,
+                item.ticker,
+                item.quote_currency,
+                item.native_price,
+                item.fx_rate_to_gbp,
+                item.history_years,
             ),
         )
         self.connection.commit()
+
+    def replace_stock_price_history(
+        self, ticker: str, prices: Iterable[StockPrice]
+    ) -> None:
+        self.connection.execute(
+            "DELETE FROM stock_price_history WHERE ticker = ?", (ticker,)
+        )
+        self.connection.executemany(
+            """INSERT INTO stock_price_history(
+                   ticker, price_date, native_close, gbp_close, fx_rate_to_gbp
+               ) VALUES (?, ?, ?, ?, ?)""",
+            (
+                (
+                    price.ticker,
+                    price.price_date.isoformat(),
+                    price.native_close,
+                    price.gbp_close,
+                    price.fx_rate_to_gbp,
+                )
+                for price in prices
+            ),
+        )
+        self.connection.commit()
+
+    def stock_price_history(self, ticker: str) -> list[StockPrice]:
+        rows = self.connection.execute(
+            """SELECT * FROM stock_price_history
+               WHERE ticker = ? ORDER BY price_date""",
+            (ticker,),
+        ).fetchall()
+        return [
+            StockPrice(
+                ticker=row["ticker"],
+                price_date=date.fromisoformat(row["price_date"]),
+                native_close=row["native_close"],
+                gbp_close=row["gbp_close"],
+                fx_rate_to_gbp=row["fx_rate_to_gbp"],
+            )
+            for row in rows
+        ]
 
     def save_monthly_income(self, item: MonthlyIncome) -> int:
         person_id = item.person_id or self.primary_person().id

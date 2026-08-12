@@ -7,6 +7,7 @@ from finance_tracker.models import (
     MonthlyIncome,
     OneOffExpense,
     StockAssumption,
+    StockPrice,
 )
 
 
@@ -43,11 +44,31 @@ def test_database_round_trip_and_month_upsert(tmp_path):
     assert database.one_off_expenses() == []
 
     database.save_stock_assumption(
-        StockAssumption("ACME", 123.45, date(2026, 8, 1), 7.5, 28.0)
+        StockAssumption(
+            "ACME",
+            91.38,
+            date(2026, 8, 1),
+            7.5,
+            28.0,
+            ticker="ACME",
+            quote_currency="USD",
+            native_price=123.45,
+            fx_rate_to_gbp=0.74,
+            history_years=3,
+        )
     )
     stock = database.stock_assumption()
     assert stock.company_name == "ACME"
     assert stock.annual_volatility == 28.0
+    assert stock.ticker == "ACME"
+    assert stock.quote_currency == "USD"
+    assert stock.native_price == 123.45
+    database.replace_stock_price_history(
+        "ACME",
+        [StockPrice("ACME", date(2026, 8, 1), 123.45, 91.38, 0.74)],
+    )
+    cached = database.stock_price_history("ACME")
+    assert cached[0].gbp_close == 91.38
 
     account = database.cash_accounts()[0]
     account.balance = 5_000
@@ -114,4 +135,6 @@ def test_legacy_database_is_migrated_without_losing_rows(tmp_path):
     stock = database.stock_assumption()
     assert stock.company_name == "Legacy Co"
     assert stock.annual_volatility == 30.0
+    assert stock.ticker == ""
+    assert stock.quote_currency == "GBP"
     database.close()

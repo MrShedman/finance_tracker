@@ -66,6 +66,11 @@ def restore_inputs(snapshot: str) -> ForecastInputs:
         price_date=date.fromisoformat(stock_row["price_date"]),
         annual_appreciation=stock_row.get("annual_appreciation", 0.0),
         annual_volatility=stock_row.get("annual_volatility", 30.0),
+        ticker=stock_row.get("ticker", ""),
+        quote_currency=stock_row.get("quote_currency", "GBP"),
+        native_price=stock_row.get("native_price", 0.0),
+        fx_rate_to_gbp=stock_row.get("fx_rate_to_gbp", 1.0),
+        history_years=stock_row.get("history_years", 3),
     )
     return ForecastInputs(
         monthly_incomes=[
