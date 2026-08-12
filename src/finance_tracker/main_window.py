@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QFrame,
     QScrollArea,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -41,7 +43,15 @@ from .panels import (
 from .scenario_store import restore_inputs, snapshot_inputs
 from .simulation_worker import MonteCarloWorker
 from .tax import uses_carried_forward_rules
-from .ui_helpers import Card, SummaryPill, labelled, money, standard_table, table_item
+from .ui_helpers import (
+    Card,
+    ProgressButton,
+    SummaryPill,
+    labelled,
+    money,
+    standard_table,
+    table_item,
+)
 
 
 class MainWindow(QMainWindow):
@@ -50,7 +60,7 @@ class MainWindow(QMainWindow):
         self.database = database
         self.setWindowTitle("Finance Tracker")
         self.resize(1480, 980)
-        self.setMinimumSize(1100, 760)
+        self.setMinimumSize(1180, 760)
         self._forecast_revision = 0
         self._simulation_run_revision = -1
         self._simulation_thread: QThread | None = None
@@ -67,11 +77,12 @@ class MainWindow(QMainWindow):
         content = QWidget()
         scroll.setWidget(content)
         root = QVBoxLayout(content)
-        root.setContentsMargins(22, 18, 22, 22)
-        root.setSpacing(14)
+        root.setContentsMargins(24, 20, 24, 24)
+        root.setSpacing(16)
 
         header = QHBoxLayout()
         heading = QVBoxLayout()
+        heading.setSpacing(2)
         title = QLabel("Finance Tracker")
         title.setProperty("role", "title")
         subtitle = QLabel("UK household pay, equity and spending · stored in this project")
@@ -81,18 +92,28 @@ class MainWindow(QMainWindow):
         header.addLayout(heading)
         header.addStretch()
 
+        header_controls = QFrame()
+        header_controls.setProperty("role", "toolbar")
+        header_controls_layout = QHBoxLayout(header_controls)
+        header_controls_layout.setContentsMargins(10, 7, 10, 7)
+        header_controls_layout.setSpacing(7)
+
         self.scenario = QComboBox()
         self.scenario.setMinimumWidth(175)
-        self.save_scenario_button = QPushButton("Save current")
+        self.save_scenario_button = QPushButton("Save snapshot")
         self.save_scenario_button.setToolTip(
             "Save the current editable inputs as a forecast snapshot"
         )
         self.delete_scenario_button = QPushButton("Delete")
         self.delete_scenario_button.setProperty("role", "danger")
         self.delete_scenario_button.setToolTip("Delete the selected saved snapshot")
-        header.addWidget(labelled("Scenario", self.scenario))
-        header.addWidget(self.save_scenario_button)
-        header.addWidget(self.delete_scenario_button)
+        header_controls_layout.addWidget(labelled("Scenario", self.scenario))
+        header_controls_layout.addWidget(
+            self.save_scenario_button, alignment=Qt.AlignmentFlag.AlignBottom
+        )
+        header_controls_layout.addWidget(
+            self.delete_scenario_button, alignment=Qt.AlignmentFlag.AlignBottom
+        )
 
         self.horizon = QComboBox()
         for value in (6, 12, 18, 24):
@@ -100,7 +121,8 @@ class MainWindow(QMainWindow):
         horizon_value = int(database.get_setting("horizon", "12"))
         horizon_index = self.horizon.findData(horizon_value)
         self.horizon.setCurrentIndex(max(0, horizon_index))
-        header.addWidget(labelled("Forecast", self.horizon))
+        header_controls_layout.addWidget(labelled("Forecast", self.horizon))
+        header.addWidget(header_controls)
         root.addLayout(header)
 
         forecast_card = Card(
@@ -123,29 +145,40 @@ class MainWindow(QMainWindow):
             self.equity_summary,
             self.expense_summary,
         ):
-            summaries.addWidget(summary)
+            summaries.addWidget(summary, 1)
         forecast_card.body.addLayout(summaries)
 
-        simulation_controls = QHBoxLayout()
-        simulation_controls.setSpacing(9)
+        simulation_bar = QFrame()
+        simulation_bar.setProperty("role", "controlBar")
+        simulation_controls = QHBoxLayout(simulation_bar)
+        simulation_controls.setContentsMargins(12, 9, 10, 9)
+        simulation_controls.setSpacing(10)
+        simulation_copy = QVBoxLayout()
+        simulation_copy.setSpacing(1)
+        simulation_title = QLabel("STOCK UNCERTAINTY")
+        simulation_title.setProperty("role", "fieldLabel")
+        simulation_copy.addWidget(simulation_title)
+        self.simulation_status = QLabel()
+        self.simulation_status.setProperty("role", "muted")
+        self.simulation_status.setWordWrap(True)
+        simulation_copy.addWidget(self.simulation_status)
+        simulation_controls.addLayout(simulation_copy, 1)
         self.simulation_count = QComboBox()
         for value in (1_000, 2_500, 5_000):
             self.simulation_count.addItem(f"{value:,}", value)
         self.simulation_count.setCurrentIndex(1)
-        simulation_controls.addWidget(labelled("Stock scenarios", self.simulation_count))
-        self.run_simulation_button = QPushButton("Run Monte Carlo")
-        self.run_simulation_button.setProperty("role", "primary")
-        simulation_controls.addWidget(self.run_simulation_button)
-        self.simulation_status = QLabel()
-        self.simulation_status.setProperty("role", "muted")
-        self.simulation_status.setWordWrap(True)
-        simulation_controls.addWidget(self.simulation_status, 1)
-        forecast_card.body.addLayout(simulation_controls)
+        simulation_controls.addWidget(labelled("Paths", self.simulation_count))
+        self.run_simulation_button = ProgressButton("Run Monte Carlo")
+        simulation_controls.addWidget(
+            self.run_simulation_button, alignment=Qt.AlignmentFlag.AlignBottom
+        )
+        forecast_card.body.addWidget(simulation_bar)
 
-        forecast_visuals = QHBoxLayout()
-        forecast_visuals.setSpacing(12)
+        forecast_visuals = QSplitter(Qt.Orientation.Horizontal)
+        forecast_visuals.setChildrenCollapsible(False)
+        forecast_visuals.setHandleWidth(8)
         self.chart = CashFlowChart()
-        forecast_visuals.addWidget(self.chart, 3)
+        forecast_visuals.addWidget(self.chart)
         self.monthly_table = standard_table(
             ["Month", "Pay", "Equity", "Spend", "Net", "Closing"],
             285,
@@ -164,8 +197,11 @@ class MainWindow(QMainWindow):
             5, QHeaderView.ResizeMode.ResizeToContents
         )
         self.monthly_table.verticalHeader().setDefaultSectionSize(27)
-        forecast_visuals.addWidget(self.monthly_table, 2)
-        forecast_card.body.addLayout(forecast_visuals)
+        forecast_visuals.addWidget(self.monthly_table)
+        forecast_visuals.setStretchFactor(0, 3)
+        forecast_visuals.setStretchFactor(1, 2)
+        forecast_visuals.setSizes([780, 500])
+        forecast_card.body.addWidget(forecast_visuals)
         root.addWidget(forecast_card)
 
         self.household_panel = HouseholdPanel(database)
@@ -453,6 +489,7 @@ class MainWindow(QMainWindow):
     def _clear_monte_carlo(self) -> None:
         if self._simulation_thread and self._simulation_thread.isRunning():
             self._simulation_thread.requestInterruption()
+            self.run_simulation_button.set_stopping()
             self.simulation_status.setText(
                 "Forecast changed · stopping the previous simulation…"
             )
@@ -494,18 +531,16 @@ class MainWindow(QMainWindow):
         thread.finished.connect(thread.deleteLater)
         self._simulation_thread = thread
         self._simulation_worker = worker
-        self.run_simulation_button.setEnabled(False)
-        self.run_simulation_button.setText("Running…")
+        self.run_simulation_button.start()
         self.simulation_count.setEnabled(False)
-        self.simulation_status.setText(f"Running {simulations:,} stock scenarios · 0%")
+        self.simulation_status.setText(
+            f"Calculating {simulations:,} coherent stock-price paths…"
+        )
         thread.start()
 
     def _simulation_progress(self, percent: int) -> None:
         if self._simulation_run_revision == self._forecast_revision:
-            simulations = int(self.simulation_count.currentData())
-            self.simulation_status.setText(
-                f"Running {simulations:,} stock scenarios · {percent}%"
-            )
+            self.run_simulation_button.set_progress(percent)
 
     def _simulation_finished(self, result: MonteCarloResult) -> None:
         if self._simulation_run_revision != self._forecast_revision:
@@ -548,8 +583,7 @@ class MainWindow(QMainWindow):
     def _simulation_thread_finished(self) -> None:
         self._simulation_thread = None
         self._simulation_worker = None
-        self.run_simulation_button.setEnabled(True)
-        self.run_simulation_button.setText("Run Monte Carlo")
+        self.run_simulation_button.reset()
         self.simulation_count.setEnabled(True)
         if self._simulation_run_revision != self._forecast_revision:
             self.simulation_status.setText(

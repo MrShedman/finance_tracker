@@ -82,7 +82,9 @@ path is printed in the terminal and shown at the bottom of the window.
 - Run the Monte Carlo forecast to model thousands of coherent company-stock
   paths. It recalculates ESPP lookback purchases, RSU values and their estimated
   tax for every path, then shows 10–90% and 25–75% ranges around the median.
-  Salary and spending remain fixed so the range represents stock uncertainty.
+  The run button fills with live progress while the calculation remains in a
+  background thread. Salary and spending remain fixed so the range represents
+  stock uncertainty.
 
 The tax estimator stores published 2025/26 and 2026/27 Personal Allowance,
 non-savings Income Tax bands, employee Class 1 category A NI thresholds and
