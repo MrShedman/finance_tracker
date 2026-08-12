@@ -54,8 +54,13 @@ def test_fetch_market_data_converts_usd_history_and_current_price_to_gbp():
     }
     fake_yf = FakeYFinance(histories, {"ACME": "USD"})
 
+    progress = []
     result = fetch_market_data(
-        "acme", 3, yf_module=fake_yf, today=date(2026, 8, 12)
+        "acme",
+        3,
+        yf_module=fake_yf,
+        today=date(2026, 8, 12),
+        progress=progress.append,
     )
 
     assert result.ticker == "ACME"
@@ -72,6 +77,7 @@ def test_fetch_market_data_converts_usd_history_and_current_price_to_gbp():
     assert result.historical_appreciation == pytest.approx(
         compound_annual_growth(result.history)
     )
+    assert progress == [10, 38, 58, 82, 95]
 
 
 def test_fetch_market_data_converts_london_pence_without_an_fx_request():

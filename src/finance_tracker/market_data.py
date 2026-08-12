@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -54,6 +55,7 @@ def fetch_market_data(
     *,
     yf_module: Any | None = None,
     today: date | None = None,
+    progress: Callable[[int], None] | None = None,
 ) -> MarketDataResult:
     symbol = ticker.strip().upper()
     if not symbol:
@@ -71,16 +73,22 @@ def fetch_market_data(
 
     end = (today or date.today()) + timedelta(days=1)
     start = end - timedelta(days=round(history_years * 365.25))
+    if progress:
+        progress(10)
     equity = yf_module.Ticker(symbol)
     daily = _history(equity, start=start, end=end, interval="1d")
     daily_points = _close_points(daily)
     if not daily_points:
         raise MarketDataError(f"No price history was found for {symbol}.")
+    if progress:
+        progress(38)
 
     currency = _quote_currency(equity)
     intraday = _history(equity, period="5d", interval="1m", prepost=False)
     current_points = _close_points(intraday) or daily_points
     price_date, native_price = current_points[-1]
+    if progress:
+        progress(58)
 
     currency_key = currency.upper()
     if currency == "GBp" or currency_key == "GBX":
@@ -117,8 +125,12 @@ def fetch_market_data(
             fx_intraday = _history(fx, period="5d", interval="1m", prepost=False)
             fx_current_points = _close_points(fx_intraday) or historical_rates
             current_fx = fx_current_points[-1][1]
+    if progress:
+        progress(82)
 
     converted = _convert_history(symbol, daily_points, historical_rates)
+    if progress:
+        progress(95)
     return MarketDataResult(
         ticker=symbol,
         quote_currency=currency,

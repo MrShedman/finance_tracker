@@ -86,6 +86,13 @@ path is printed in the terminal and shown at the bottom of the window.
   background thread. Salary and spending remain fixed so the range represents
   stock uncertainty.
 
+The single-view interface includes section jump links, a compact forecast
+summary that remains visible while scrolling, explicit create/update states,
+empty-table guidance and saved/unsaved feedback. A completed Monte Carlo run
+can be switched between baseline and simulation views without rerunning it.
+Market downloads show progress and distinguish newly updated, cached and manual
+price data.
+
 The tax estimator stores published 2025/26 and 2026/27 Personal Allowance,
 non-savings Income Tax bands, employee Class 1 category A NI thresholds and
 student-loan thresholds. England/Wales/Northern Ireland and Scottish bands are

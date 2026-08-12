@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QDate, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
+    QComboBox,
     QDateEdit,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -62,15 +65,25 @@ class SummaryPill(QFrame):
 class ProgressButton(QPushButton):
     """A compact action button whose background shows task completion."""
 
-    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        text: str,
+        parent: QWidget | None = None,
+        *,
+        running_text: str = "Running",
+        accessible_task: str = "Monte Carlo simulation",
+        minimum_width: int = 176,
+    ) -> None:
         super().__init__(text, parent)
         self._idle_text = text
+        self._running_text = running_text
+        self._accessible_task = accessible_task
         self._progress = 0
         self._running = False
         self._stopping = False
         self.setAccessibleName(text)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumWidth(176)
+        self.setMinimumWidth(minimum_width)
         self.setMinimumHeight(38)
 
     @property
@@ -81,21 +94,21 @@ class ProgressButton(QPushButton):
         self._progress = 0
         self._running = True
         self._stopping = False
-        self.setAccessibleName("Monte Carlo simulation running, 0 percent")
+        self.setAccessibleName(f"{self._accessible_task} running, 0 percent")
         self.setEnabled(False)
         self.update()
 
     def set_progress(self, value: int) -> None:
         self._progress = max(0, min(100, int(value)))
         self.setAccessibleName(
-            f"Monte Carlo simulation running, {self._progress} percent"
+            f"{self._accessible_task} running, {self._progress} percent"
         )
         self.update()
 
     def set_stopping(self) -> None:
         if self._running:
             self._stopping = True
-            self.setAccessibleName("Monte Carlo simulation stopping")
+            self.setAccessibleName(f"{self._accessible_task} stopping")
             self.update()
 
     def reset(self) -> None:
@@ -108,7 +121,7 @@ class ProgressButton(QPushButton):
 
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
-        return QSize(max(176, hint.width()), max(38, hint.height()))
+        return QSize(max(self.minimumWidth(), hint.width()), max(38, hint.height()))
 
     def paintEvent(self, event: object) -> None:
         painter = QPainter(self)
@@ -131,7 +144,11 @@ class ProgressButton(QPushButton):
                 painter.fillRect(fill, QColor("#248F8A"))
                 painter.restore()
             border = QColor("#38D6C7")
-            text = "Stopping…" if self._stopping else f"Running · {self._progress}%"
+            text = (
+                "Stopping…"
+                if self._stopping
+                else f"{self._running_text} · {self._progress}%"
+            )
             text_colour = QColor("#F4FFFD")
         else:
             base = QColor("#3DCEC0" if self.underMouse() else "#28B8AB")
@@ -152,6 +169,104 @@ class ProgressButton(QPushButton):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor("#E8FFFC"), 1, Qt.PenStyle.DotLine))
             painter.drawRoundedRect(focus, 4, 4)
+
+
+class EditorStatus(QLabel):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setProperty("role", "editorStatus")
+
+    def watch(self, *widgets: QWidget) -> None:
+        for widget in widgets:
+            if isinstance(widget, QLineEdit):
+                widget.textEdited.connect(self.mark_dirty)
+            elif isinstance(widget, QComboBox):
+                widget.activated.connect(self.mark_dirty)
+            elif isinstance(widget, QCheckBox):
+                widget.clicked.connect(self.mark_dirty)
+            elif isinstance(widget, QDateEdit):
+                widget.dateChanged.connect(self.mark_dirty)
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+                widget.valueChanged.connect(self.mark_dirty)
+
+    def mark_dirty(self, *args) -> None:
+        self._set_status("● Unsaved changes", "dirty")
+
+    def mark_saved(self, message: str = "Saved") -> None:
+        self._set_status(f"✓ {message}", "saved")
+
+    def mark_editing(self) -> None:
+        self._set_status("Editing selected row", "editing")
+
+    def mark_clean(self) -> None:
+        self._set_status("", "clean")
+
+    def _set_status(self, text: str, state: str) -> None:
+        self.setText(text)
+        self.setProperty("state", state)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+class PolishedTable(QTableWidget):
+    def __init__(self, rows: int, columns: int) -> None:
+        super().__init__(rows, columns)
+        self.empty_text = ""
+        self._hovered_row = -1
+        self._show_edit_indicator = True
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+
+    def set_empty_text(self, text: str) -> None:
+        self.empty_text = text
+        self.viewport().update()
+
+    def set_edit_indicator(self, visible: bool) -> None:
+        self._show_edit_indicator = visible
+        self.viewport().update()
+
+    def paintEvent(self, event: object) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self.viewport())
+        if self.rowCount() == 0 and self.empty_text:
+            painter.setPen(QColor("#71869A"))
+            font = painter.font()
+            font.setItalic(True)
+            painter.setFont(font)
+            painter.drawText(
+                self.viewport().rect().adjusted(18, 18, -18, -18),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                self.empty_text,
+            )
+        elif self._show_edit_indicator and 0 <= self._hovered_row < self.rowCount():
+            item = self.item(self._hovered_row, self.columnCount() - 1)
+            if item:
+                rect = self.visualItemRect(item)
+                painter.setPen(QColor("#9DB0C1"))
+                painter.drawText(
+                    rect.adjusted(0, 0, -7, 0),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    "✎",
+                )
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        index = self.indexAt(event.position().toPoint())
+        row = index.row() if index.isValid() else -1
+        if row != self._hovered_row:
+            self._hovered_row = row
+            self.viewport().update()
+        self.viewport().setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if row >= 0 and self._show_edit_indicator
+            else Qt.CursorShape.ArrowCursor
+        )
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: object) -> None:
+        self._hovered_row = -1
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        self.viewport().update()
+        super().leaveEvent(event)
 
 
 def money_spin(maximum: float = 10_000_000.0) -> QDoubleSpinBox:
@@ -213,8 +328,13 @@ def date_edit(value: QDate | None = None) -> QDateEdit:
     return widget
 
 
-def standard_table(headers: list[str], minimum_height: int = 150) -> QTableWidget:
-    table = QTableWidget(0, len(headers))
+def standard_table(
+    headers: list[str],
+    minimum_height: int = 150,
+    empty_text: str = "",
+) -> PolishedTable:
+    table = PolishedTable(0, len(headers))
+    table.set_empty_text(empty_text)
     table.setHorizontalHeaderLabels(headers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -249,6 +369,23 @@ def button_row(save_text: str = "Save", delete_text: str = "Delete") -> tuple[QW
     return container, save, clear, delete
 
 
+def add_editor_status(container: QWidget, *fields: QWidget) -> EditorStatus:
+    status = EditorStatus()
+    status.watch(*fields)
+    container.layout().insertWidget(2, status, 1)
+    return status
+
+
+def set_editor_mode(
+    save: QPushButton,
+    delete: QPushButton,
+    editing: bool,
+    noun: str,
+) -> None:
+    save.setText(f"Update {noun}" if editing else f"Save {noun}")
+    delete.setEnabled(editing)
+
+
 def labelled(label: str, widget: QWidget) -> QWidget:
     container = QWidget()
     layout = QVBoxLayout(container)
@@ -270,13 +407,38 @@ def money(value: float) -> str:
     return f"{sign}£{abs(value):,.2f}"
 
 
-def table_item(text: str, item_id: int | None = None):
+def table_item(
+    text: str,
+    item_id: int | None = None,
+    *,
+    right_aligned: bool = False,
+    muted: bool = False,
+):
     from PySide6.QtWidgets import QTableWidgetItem
 
     item = QTableWidgetItem(text)
     if item_id is not None:
         item.setData(Qt.ItemDataRole.UserRole, item_id)
+    if right_aligned:
+        item.setTextAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+    if muted:
+        item.setForeground(QColor("#64798C"))
     return item
+
+
+def set_row_muted(table: QTableWidget, row: int, muted: bool) -> None:
+    for column in range(table.columnCount()):
+        item = table.item(row, column)
+        if item:
+            item.setForeground(QColor("#64798C") if muted else QColor("#E8EFF7"))
+
+
+def signed_money(value: float) -> str:
+    if value > 0:
+        return f"+£{value:,.2f}"
+    return money(value)
 
 
 def checkable_item(checked: bool, item_id: int):

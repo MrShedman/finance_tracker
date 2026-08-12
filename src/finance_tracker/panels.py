@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from PySide6.QtCore import QDate, QThread, Qt, Signal
 from PySide6.QtWidgets import (
@@ -41,6 +41,8 @@ from .tax import (
 )
 from .ui_helpers import (
     Card,
+    ProgressButton,
+    add_editor_status,
     button_row,
     checkable_item,
     date_edit,
@@ -52,6 +54,8 @@ from .ui_helpers import (
     percent_spin,
     qdate_to_date,
     signed_percent_spin,
+    set_editor_mode,
+    set_row_muted,
     standard_table,
     table_item,
     volatility_spin,
@@ -134,9 +138,19 @@ class HouseholdPanel(Card):
         form.setColumnStretch(2, 2)
         self.body.addLayout(form)
         controls, save, _, _ = button_row("Save household")
+        self.household_save = save
         controls.layout().itemAt(1).widget().hide()
         controls.layout().itemAt(3).widget().hide()
         save.clicked.connect(self.save)
+        household_fields = (
+            *self.name_fields.values(),
+            *self.region_fields.values(),
+            *self.tax_code_fields.values(),
+            *self.student_loan_fields.values(),
+            *self.postgraduate_loan_fields.values(),
+            *self.pay_day_fields.values(),
+        )
+        self.household_status = add_editor_status(controls, *household_fields)
         self.body.addWidget(controls)
 
         cash_title = QLabel("OPENING CASH ACCOUNTS")
@@ -156,11 +170,20 @@ class HouseholdPanel(Card):
         cash_controls, cash_save, cash_clear, cash_delete = button_row(
             "Save account"
         )
+        self.cash_save_button = cash_save
+        self.cash_delete_button = cash_delete
+        self.cash_status = add_editor_status(
+            cash_controls, self.cash_name, self.cash_balance
+        )
         cash_save.clicked.connect(self.save_cash)
         cash_clear.clicked.connect(self.clear_cash)
         cash_delete.clicked.connect(self.delete_cash)
         self.body.addWidget(cash_controls)
-        self.cash_table = standard_table(["On", "Account", "Balance"], 82)
+        self.cash_table = standard_table(
+            ["On", "Account", "Balance"],
+            82,
+            "No cash accounts yet · add the account balances included in your forecast",
+        )
         self.cash_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
@@ -170,6 +193,9 @@ class HouseholdPanel(Card):
         self.cash_table.cellClicked.connect(self.load_cash)
         self.cash_table.itemChanged.connect(self.toggle_cash)
         self.body.addWidget(self.cash_table)
+        set_editor_mode(
+            self.cash_save_button, self.cash_delete_button, False, "account"
+        )
         self.reload_cash()
 
     def save(self) -> None:
@@ -191,6 +217,7 @@ class HouseholdPanel(Card):
                 person.id
             ].isChecked()
             self.database.save_person(person)
+        self.household_status.mark_saved("Household saved")
         self.changed.emit()
 
     def save_cash(self) -> None:
@@ -213,6 +240,7 @@ class HouseholdPanel(Card):
         )
         self.clear_cash()
         self.reload_cash()
+        self.cash_status.mark_saved("Account saved")
         self.changed.emit()
 
     def clear_cash(self) -> None:
@@ -220,6 +248,10 @@ class HouseholdPanel(Card):
         self.cash_name.clear()
         self.cash_balance.setValue(0)
         self.cash_table.clearSelection()
+        set_editor_mode(
+            self.cash_save_button, self.cash_delete_button, False, "account"
+        )
+        self.cash_status.mark_clean()
 
     def delete_cash(self) -> None:
         if self.selected_cash_id is None:
@@ -243,7 +275,10 @@ class HouseholdPanel(Card):
             assert item.id is not None
             self.cash_table.setItem(row, 0, checkable_item(item.enabled, item.id))
             self.cash_table.setItem(row, 1, table_item(item.name))
-            self.cash_table.setItem(row, 2, table_item(money(item.balance)))
+            self.cash_table.setItem(
+                row, 2, table_item(money(item.balance), right_aligned=True)
+            )
+            set_row_muted(self.cash_table, row, not item.enabled)
         self.cash_table.blockSignals(False)
 
     def toggle_cash(self, table_item) -> None:
@@ -256,6 +291,7 @@ class HouseholdPanel(Card):
         if item.enabled != enabled:
             item.enabled = enabled
             self.database.save_cash_account(item)
+            set_row_muted(self.cash_table, table_item.row(), not enabled)
             self.changed.emit()
 
     def load_cash(self, row: int, column: int) -> None:
@@ -267,6 +303,10 @@ class HouseholdPanel(Card):
         self.selected_cash_id = item.id
         self.cash_name.setText(item.name)
         self.cash_balance.setValue(item.balance)
+        set_editor_mode(
+            self.cash_save_button, self.cash_delete_button, True, "account"
+        )
+        self.cash_status.mark_editing()
 
 
 class IncomePanel(Card):
@@ -302,6 +342,18 @@ class IncomePanel(Card):
         self.body.addLayout(form)
 
         controls, save, clear, delete = button_row("Save pay plan")
+        self.save_button = save
+        self.delete_button = delete
+        self.editor_status = add_editor_status(
+            controls,
+            self.person,
+            self.month,
+            self.salary,
+            self.additional,
+            self.bik,
+            self.pension,
+            self.espp,
+        )
         save.clicked.connect(self.save)
         clear.clicked.connect(self.clear)
         delete.clicked.connect(self.delete)
@@ -309,6 +361,7 @@ class IncomePanel(Card):
         self.table = standard_table(
             ["Person", "Month", "Annual salary", "Extra", "BIK/mo", "Est. tax", "Est. NI", "Loans", "Pension", "ESPP", "Est. net"],
             155,
+            "No monthly pay plans yet · add the first salary plan above",
         )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.cellClicked.connect(self.load_row)
@@ -318,6 +371,7 @@ class IncomePanel(Card):
         )
         note.setProperty("role", "muted")
         self.body.addWidget(note)
+        set_editor_mode(self.save_button, self.delete_button, False, "pay plan")
         self.reload()
 
     def reload_people(self) -> None:
@@ -343,6 +397,7 @@ class IncomePanel(Card):
         self.database.save_monthly_income(item)
         self.clear()
         self.reload()
+        self.editor_status.mark_saved("Pay plan saved")
         self.changed.emit()
 
     def clear(self) -> None:
@@ -351,6 +406,8 @@ class IncomePanel(Card):
         for field in (self.salary, self.additional, self.bik, self.pension, self.espp):
             field.setValue(0)
         self.table.clearSelection()
+        set_editor_mode(self.save_button, self.delete_button, False, "pay plan")
+        self.editor_status.mark_clean()
 
     def delete(self) -> None:
         if self.selected_id is None:
@@ -390,7 +447,15 @@ class IncomePanel(Card):
                 money(breakdown.net_cash),
             )
             for column, value in enumerate(values):
-                self.table.setItem(row, column, table_item(value, item.id if column == 0 else None))
+                self.table.setItem(
+                    row,
+                    column,
+                    table_item(
+                        value,
+                        item.id if column == 0 else None,
+                        right_aligned=column >= 2,
+                    ),
+                )
 
     def load_row(self, row: int, column: int) -> None:
         item = self.items.get(self.table.item(row, 0).data(256))
@@ -404,6 +469,8 @@ class IncomePanel(Card):
         self.bik.setValue(item.bik_monthly)
         self.pension.setValue(item.pension_percent)
         self.espp.setValue(item.espp_percent)
+        set_editor_mode(self.save_button, self.delete_button, True, "pay plan")
+        self.editor_status.mark_editing()
 
 
 class EquityPanel(Card):
@@ -432,8 +499,12 @@ class EquityPanel(Card):
             self.history_years.addItem(f"{years} year" if years == 1 else f"{years} years", years)
         history_index = self.history_years.findData(stock.history_years)
         self.history_years.setCurrentIndex(max(0, history_index))
-        self.fetch_market_button = QPushButton("Fetch market data")
-        self.fetch_market_button.setProperty("role", "primary")
+        self.fetch_market_button = ProgressButton(
+            "Fetch market data",
+            running_text="Fetching",
+            accessible_task="Market data download",
+            minimum_width=165,
+        )
         self.fetch_market_button.clicked.connect(self.fetch_market_data)
         self.current_price = money_spin()
         self.current_price.setValue(stock.current_price)
@@ -466,14 +537,31 @@ class EquityPanel(Card):
         stock_form.addWidget(labelled("Annual volatility", self.volatility), 1, 3)
         self.body.addLayout(stock_form)
         stock_controls, save_stock, _, _ = button_row("Save stock assumption")
+        self.stock_save_button = save_stock
         stock_controls.layout().itemAt(1).widget().hide()
         stock_controls.layout().itemAt(3).widget().hide()
+        self.stock_status = add_editor_status(
+            stock_controls,
+            self.company_name,
+            self.ticker,
+            self.history_years,
+            self.current_price,
+            self.price_date,
+            self.appreciation,
+            self.volatility,
+        )
         save_stock.clicked.connect(self.save_stock)
         self.body.addWidget(stock_controls)
+        market_status_row = QHBoxLayout()
+        self.market_badge = QLabel()
+        self.market_badge.setProperty("role", "badge")
+        self._set_market_badge(stock)
+        market_status_row.addWidget(self.market_badge)
         self.market_status = QLabel(self._saved_market_status(stock))
         self.market_status.setProperty("role", "muted")
         self.market_status.setWordWrap(True)
-        stock_controls.layout().insertWidget(2, self.market_status, 1)
+        market_status_row.addWidget(self.market_status, 1)
+        self.body.addLayout(market_status_row)
         self.history_chart = StockHistoryChart()
         self.history_chart.set_history(cached_history)
         self.body.addWidget(self.history_chart)
@@ -516,11 +604,20 @@ class EquityPanel(Card):
         espp_form.addWidget(labelled("Purchase date", self.espp_date), 0, 1)
         self.body.addLayout(espp_form)
         controls, save, clear, delete = button_row("Save ESPP purchase")
+        self.espp_save_button = save
+        self.espp_delete_button = delete
+        self.espp_status = add_editor_status(
+            controls, self.owner, self.espp_start_date, self.espp_date
+        )
         save.clicked.connect(self.save_espp)
         clear.clicked.connect(self.clear_espp)
         delete.clicked.connect(self.delete_espp)
         self.body.addWidget(controls)
-        self.espp_table = standard_table(["Person", "Offering start", "Purchase", "Est. start", "Est. end", "Buy at"], 105)
+        self.espp_table = standard_table(
+            ["Person", "Offering start", "Purchase", "Est. start", "Est. end", "Buy at"],
+            105,
+            "No ESPP purchases planned · add the next offering above",
+        )
         self.espp_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.espp_table.cellClicked.connect(self.load_espp)
         self.body.addWidget(self.espp_table)
@@ -540,14 +637,29 @@ class EquityPanel(Card):
         rsu_form.addWidget(labelled("Note", self.rsu_note), 0, 2)
         self.body.addLayout(rsu_form)
         controls, save, clear, delete = button_row("Save RSU vest")
+        self.rsu_save_button = save
+        self.rsu_delete_button = delete
+        self.rsu_status = add_editor_status(
+            controls, self.owner, self.rsu_date, self.rsu_shares, self.rsu_note
+        )
         save.clicked.connect(self.save_rsu)
         clear.clicked.connect(self.clear_rsu)
         delete.clicked.connect(self.delete_rsu)
         self.body.addWidget(controls)
-        self.rsu_table = standard_table(["Person", "Vest", "Shares", "Est. price", "Est. gross"], 105)
+        self.rsu_table = standard_table(
+            ["Person", "Vest", "Shares", "Est. price", "Est. gross"],
+            105,
+            "No RSU vests added · enter the first vest above",
+        )
         self.rsu_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.rsu_table.cellClicked.connect(self.load_rsu)
         self.body.addWidget(self.rsu_table)
+        set_editor_mode(
+            self.espp_save_button, self.espp_delete_button, False, "ESPP purchase"
+        )
+        set_editor_mode(
+            self.rsu_save_button, self.rsu_delete_button, False, "RSU vest"
+        )
         self.reload()
 
     def reload_people(self) -> None:
@@ -595,6 +707,8 @@ class EquityPanel(Card):
         self.market_status.setText(
             self._saved_market_status(self.database.stock_assumption())
         )
+        self._set_market_badge(self.database.stock_assumption())
+        self.stock_status.mark_saved("Stock assumptions saved")
         self.reload()
         self.changed.emit()
 
@@ -609,6 +723,7 @@ class EquityPanel(Card):
         worker = MarketDataWorker(ticker, int(self.history_years.currentData()))
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
+        worker.progress.connect(self.fetch_market_button.set_progress)
         worker.finished.connect(self._market_data_finished)
         worker.failed.connect(self._market_data_failed)
         worker.finished.connect(thread.quit)
@@ -619,8 +734,7 @@ class EquityPanel(Card):
         thread.finished.connect(thread.deleteLater)
         self._market_thread = thread
         self._market_worker = worker
-        self.fetch_market_button.setEnabled(False)
-        self.fetch_market_button.setText("Fetching…")
+        self.fetch_market_button.start()
         self.market_status.setText(
             f"Downloading {int(self.history_years.currentData())} years of {ticker} prices and live GBP conversion…"
         )
@@ -634,6 +748,9 @@ class EquityPanel(Card):
         self._update_appreciation_button()
         self.ticker.setText(result.ticker)
         self.database.replace_stock_price_history(result.ticker, result.history)
+        self.database.set_setting(
+            "market_data_fetched_at", datetime.now().isoformat(timespec="seconds")
+        )
         self.database.save_stock_assumption(
             StockAssumption(
                 company_name=self.company_name.text().strip() or result.ticker,
@@ -649,6 +766,8 @@ class EquityPanel(Card):
             )
         )
         self.market_status.setText(self._market_result_status(result))
+        self._set_market_badge(self.database.stock_assumption(), live=True)
+        self.stock_status.mark_saved("Market data saved")
         self.history_chart.set_history(result.history)
         self.reload()
         self.changed.emit()
@@ -680,12 +799,53 @@ class EquityPanel(Card):
         self.market_status.setText(
             f"Market update failed: {message} Manual GBP inputs are unchanged."
         )
+        self.market_badge.setText("UPDATE FAILED")
+        self._set_badge_state("cached")
 
     def _market_thread_finished(self) -> None:
         self._market_thread = None
         self._market_worker = None
-        self.fetch_market_button.setEnabled(True)
-        self.fetch_market_button.setText("Fetch market data")
+        self.fetch_market_button.reset()
+
+    def _set_market_badge(
+        self, stock: StockAssumption, *, live: bool = False
+    ) -> None:
+        if live:
+            self.market_badge.setText("LIVE · JUST NOW")
+            self._set_badge_state("live")
+        elif stock.ticker and self.database.stock_price_history(stock.ticker):
+            fetched_at = self.database.get_setting("market_data_fetched_at", "")
+            self.market_badge.setText(
+                f"CACHED · {self._relative_age(fetched_at)}"
+                if fetched_at
+                else "CACHED DATA"
+            )
+            self._set_badge_state("cached")
+        elif stock.ticker and stock.native_price > 0 and stock.quote_currency != "GBP":
+            self.market_badge.setText("SAVED QUOTE")
+            self._set_badge_state("cached")
+        else:
+            self.market_badge.setText("MANUAL PRICE")
+            self._set_badge_state("manual")
+
+    @staticmethod
+    def _relative_age(timestamp: str) -> str:
+        try:
+            elapsed = max(0, int((datetime.now() - datetime.fromisoformat(timestamp)).total_seconds()))
+        except ValueError:
+            return "SAVED"
+        if elapsed < 60:
+            return "JUST NOW"
+        if elapsed < 3_600:
+            return f"{elapsed // 60}M AGO"
+        if elapsed < 86_400:
+            return f"{elapsed // 3_600}H AGO"
+        return f"{elapsed // 86_400}D AGO"
+
+    def _set_badge_state(self, state: str) -> None:
+        self.market_badge.setProperty("state", state)
+        self.market_badge.style().unpolish(self.market_badge)
+        self.market_badge.style().polish(self.market_badge)
 
     @staticmethod
     def _market_result_status(result: MarketDataResult) -> str:
@@ -756,6 +916,7 @@ class EquityPanel(Card):
         )
         self.clear_espp()
         self.reload()
+        self.espp_status.mark_saved("ESPP purchase saved")
         self.changed.emit()
 
     def clear_espp(self) -> None:
@@ -764,6 +925,10 @@ class EquityPanel(Card):
         _set_date(self.espp_date, purchase)
         _set_date(self.espp_start_date, offering_start_for_purchase(purchase))
         self.espp_table.clearSelection()
+        set_editor_mode(
+            self.espp_save_button, self.espp_delete_button, False, "ESPP purchase"
+        )
+        self.espp_status.mark_clean()
 
     def delete_espp(self) -> None:
         if self.selected_espp_id is None:
@@ -789,6 +954,7 @@ class EquityPanel(Card):
         )
         self.clear_rsu()
         self.reload()
+        self.rsu_status.mark_saved("RSU vest saved")
         self.changed.emit()
 
     def clear_rsu(self) -> None:
@@ -797,6 +963,10 @@ class EquityPanel(Card):
         self.rsu_shares.setValue(0)
         self.rsu_note.clear()
         self.rsu_table.clearSelection()
+        set_editor_mode(
+            self.rsu_save_button, self.rsu_delete_button, False, "RSU vest"
+        )
+        self.rsu_status.mark_clean()
 
     def delete_rsu(self) -> None:
         if self.selected_rsu_id is None:
@@ -825,7 +995,15 @@ class EquityPanel(Card):
                 money(min(start_price, end_price) * 0.85) if start_price and end_price else "—",
             )
             for column, value in enumerate(values):
-                self.espp_table.setItem(row, column, table_item(value, item.id if column == 0 else None))
+                self.espp_table.setItem(
+                    row,
+                    column,
+                    table_item(
+                        value,
+                        item.id if column == 0 else None,
+                        right_aligned=column >= 3,
+                    ),
+                )
 
         vests = self.database.rsu_vests()
         self.rsu_items = {item.id: item for item in vests if item.id is not None}
@@ -834,7 +1012,15 @@ class EquityPanel(Card):
             price = projected_stock_price(stock, item.vest_date)
             values = (people[item.person_id].name, item.vest_date.strftime("%d %b %Y"), f"{item.shares:g}", money(price), money(item.shares * price))
             for column, value in enumerate(values):
-                self.rsu_table.setItem(row, column, table_item(value, item.id if column == 0 else None))
+                self.rsu_table.setItem(
+                    row,
+                    column,
+                    table_item(
+                        value,
+                        item.id if column == 0 else None,
+                        right_aligned=column >= 2,
+                    ),
+                )
 
     def load_espp(self, row: int, column: int) -> None:
         item = self.espp_items.get(self.espp_table.item(row, 0).data(256))
@@ -843,6 +1029,13 @@ class EquityPanel(Card):
             self.owner.setCurrentIndex(self.owner.findData(item.person_id))
             _set_date(self.espp_start_date, item.offering_start_date)
             _set_date(self.espp_date, item.purchase_date)
+            set_editor_mode(
+                self.espp_save_button,
+                self.espp_delete_button,
+                True,
+                "ESPP purchase",
+            )
+            self.espp_status.mark_editing()
 
     def load_rsu(self, row: int, column: int) -> None:
         item = self.rsu_items.get(self.rsu_table.item(row, 0).data(256))
@@ -852,6 +1045,10 @@ class EquityPanel(Card):
             _set_date(self.rsu_date, item.vest_date)
             self.rsu_shares.setValue(item.shares)
             self.rsu_note.setText(item.note)
+            set_editor_mode(
+                self.rsu_save_button, self.rsu_delete_button, True, "RSU vest"
+            )
+            self.rsu_status.mark_editing()
 
 
 class RecurringExpensePanel(Card):
@@ -885,16 +1082,31 @@ class RecurringExpensePanel(Card):
         form.addWidget(labelled("Next due", self.next_due), 1, 2, 1, 2)
         self.body.addLayout(form)
         controls, save, clear, delete = button_row("Save recurring")
+        self.save_button = save
+        self.delete_button = delete
+        self.editor_status = add_editor_status(
+            controls,
+            self.name,
+            self.category,
+            self.amount,
+            self.frequency,
+            self.next_due,
+        )
         save.clicked.connect(self.save)
         clear.clicked.connect(self.clear)
         delete.clicked.connect(self.delete)
         self.body.addWidget(controls)
-        self.table = standard_table(["On", "Name", "Category", "Amount", "Period", "Next due"], 145)
+        self.table = standard_table(
+            ["On", "Name", "Category", "Amount", "Period", "Next due"],
+            145,
+            "No recurring outgoings yet · add a mortgage, bill or subscription above",
+        )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellClicked.connect(self.load_row)
         self.table.itemChanged.connect(self.toggle_enabled)
         self.body.addWidget(self.table)
+        set_editor_mode(self.save_button, self.delete_button, False, "recurring")
         self.reload()
 
     def save(self) -> None:
@@ -913,6 +1125,7 @@ class RecurringExpensePanel(Card):
         self.database.save_recurring_expense(item)
         self.clear()
         self.reload()
+        self.editor_status.mark_saved("Recurring payment saved")
         self.changed.emit()
 
     def clear(self) -> None:
@@ -923,6 +1136,8 @@ class RecurringExpensePanel(Card):
         self.frequency.setCurrentIndex(0)
         self.next_due.setDate(QDate.currentDate())
         self.table.clearSelection()
+        set_editor_mode(self.save_button, self.delete_button, False, "recurring")
+        self.editor_status.mark_clean()
 
     def delete(self) -> None:
         if self.selected_id is None:
@@ -943,7 +1158,12 @@ class RecurringExpensePanel(Card):
             values = (item.name, item.category, money(item.amount), period, item.next_due.strftime("%d %b %Y"))
             self.table.setItem(row, 0, checkable_item(item.enabled, item.id))
             for column, value in enumerate(values):
-                self.table.setItem(row, column + 1, table_item(value))
+                self.table.setItem(
+                    row,
+                    column + 1,
+                    table_item(value, right_aligned=column == 2),
+                )
+            set_row_muted(self.table, row, not item.enabled)
         self.table.blockSignals(False)
 
     def toggle_enabled(self, table_item) -> None:
@@ -956,6 +1176,7 @@ class RecurringExpensePanel(Card):
         if item.enabled != enabled:
             item.enabled = enabled
             self.database.save_recurring_expense(item)
+            set_row_muted(self.table, table_item.row(), not enabled)
             self.changed.emit()
 
     def load_row(self, row: int, column: int) -> None:
@@ -971,6 +1192,8 @@ class RecurringExpensePanel(Card):
         if index >= 0:
             self.frequency.setCurrentIndex(index)
         _set_date(self.next_due, item.next_due)
+        set_editor_mode(self.save_button, self.delete_button, True, "recurring")
+        self.editor_status.mark_editing()
 
 
 class OneOffExpensePanel(Card):
@@ -999,16 +1222,26 @@ class OneOffExpensePanel(Card):
         form.addWidget(labelled("Due date", self.due_date), 0, 3)
         self.body.addLayout(form)
         controls, save, clear, delete = button_row("Save one-off")
+        self.save_button = save
+        self.delete_button = delete
+        self.editor_status = add_editor_status(
+            controls, self.name, self.category, self.amount, self.due_date
+        )
         save.clicked.connect(self.save)
         clear.clicked.connect(self.clear)
         delete.clicked.connect(self.delete)
         self.body.addWidget(controls)
-        self.table = standard_table(["On", "Name", "Category", "Amount", "Due date"], 145)
+        self.table = standard_table(
+            ["On", "Name", "Category", "Amount", "Due date"],
+            145,
+            "No one-off payments planned · add a future purchase or event above",
+        )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellClicked.connect(self.load_row)
         self.table.itemChanged.connect(self.toggle_enabled)
         self.body.addWidget(self.table)
+        set_editor_mode(self.save_button, self.delete_button, False, "one-off")
         self.reload()
 
     def save(self) -> None:
@@ -1026,6 +1259,7 @@ class OneOffExpensePanel(Card):
         self.database.save_one_off_expense(item)
         self.clear()
         self.reload()
+        self.editor_status.mark_saved("One-off payment saved")
         self.changed.emit()
 
     def clear(self) -> None:
@@ -1035,6 +1269,8 @@ class OneOffExpensePanel(Card):
         self.amount.setValue(0)
         self.due_date.setDate(QDate.currentDate())
         self.table.clearSelection()
+        set_editor_mode(self.save_button, self.delete_button, False, "one-off")
+        self.editor_status.mark_clean()
 
     def delete(self) -> None:
         if self.selected_id is None:
@@ -1054,7 +1290,12 @@ class OneOffExpensePanel(Card):
             values = (item.name, item.category, money(item.amount), item.due_date.strftime("%d %b %Y"))
             self.table.setItem(row, 0, checkable_item(item.enabled, item.id))
             for column, value in enumerate(values):
-                self.table.setItem(row, column + 1, table_item(value))
+                self.table.setItem(
+                    row,
+                    column + 1,
+                    table_item(value, right_aligned=column == 2),
+                )
+            set_row_muted(self.table, row, not item.enabled)
         self.table.blockSignals(False)
 
     def toggle_enabled(self, table_item) -> None:
@@ -1067,6 +1308,7 @@ class OneOffExpensePanel(Card):
         if item.enabled != enabled:
             item.enabled = enabled
             self.database.save_one_off_expense(item)
+            set_row_muted(self.table, table_item.row(), not enabled)
             self.changed.emit()
 
     def load_row(self, row: int, column: int) -> None:
@@ -1078,4 +1320,7 @@ class OneOffExpensePanel(Card):
         self.name.setText(item.name)
         self.category.setCurrentText(item.category)
         self.amount.setValue(item.amount)
+        _set_date(self.due_date, item.due_date)
+        set_editor_mode(self.save_button, self.delete_button, True, "one-off")
+        self.editor_status.mark_editing()
         _set_date(self.due_date, item.due_date)

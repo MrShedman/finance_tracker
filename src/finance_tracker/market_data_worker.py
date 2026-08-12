@@ -6,6 +6,7 @@ from .market_data import fetch_market_data
 
 
 class MarketDataWorker(QObject):
+    progress = Signal(int)
     finished = Signal(object)
     failed = Signal(str)
 
@@ -17,7 +18,12 @@ class MarketDataWorker(QObject):
     @Slot()
     def run(self) -> None:
         try:
-            result = fetch_market_data(self.ticker, self.history_years)
+            result = fetch_market_data(
+                self.ticker,
+                self.history_years,
+                progress=self.progress.emit,
+            )
+            self.progress.emit(100)
         except Exception as error:
             self.failed.emit(str(error))
         else:

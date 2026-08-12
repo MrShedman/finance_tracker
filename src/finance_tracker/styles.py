@@ -27,12 +27,35 @@ QFrame[role="controlBar"] {
     border: 1px solid #22374A;
     border-radius: 9px;
 }
+QFrame[role="sticky"] {
+    background: #101F2D;
+    border: 1px solid #315069;
+    border-radius: 10px;
+}
 QLabel[role="title"] { font-size: 27px; font-weight: 700; color: #F5F9FD; }
 QLabel[role="cardTitle"] { font-size: 17px; font-weight: 650; color: #F3F7FB; }
 QLabel[role="muted"] { color: #8EA1B5; font-size: 12px; }
+QLabel[role="editorStatus"] { color: #8EA1B5; font-size: 11px; font-weight: 600; }
+QLabel[role="editorStatus"][state="dirty"] { color: #FFB86B; }
+QLabel[role="editorStatus"][state="saved"] { color: #5DE3A1; }
+QLabel[role="editorStatus"][state="editing"] { color: #77C9FF; }
+QLabel[role="badge"] {
+    color: #AFC0CF;
+    background: #172838;
+    border: 1px solid #2B4256;
+    border-radius: 9px;
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 700;
+}
+QLabel[role="badge"][state="live"] { color: #5DE3A1; border-color: #2E725C; }
+QLabel[role="badge"][state="cached"] { color: #FFCF79; border-color: #765F32; }
+QLabel[role="badge"][state="manual"] { color: #AFC0CF; }
 QLabel[role="fieldLabel"] { color: #AABAC9; font-size: 10px; font-weight: 700; }
 QLabel[role="summaryTitle"] { color: #8298AC; font-size: 9px; font-weight: 750; }
 QLabel[role="summaryValue"] { color: #F5FAFF; font-size: 19px; font-weight: 700; }
+QLabel[role="stickyLabel"] { color: #8298AC; font-size: 9px; font-weight: 700; }
+QLabel[role="stickyValue"] { color: #F5FAFF; font-size: 15px; font-weight: 700; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit {
     background: #0C1723;
     border: 1px solid #2A4055;
@@ -63,6 +86,12 @@ QPushButton[role="primary"] { background: #28B8AB; border-color: #28B8AB; color:
 QPushButton[role="primary"]:hover { background: #3DCEC0; }
 QPushButton[role="danger"] { color: #FF9398; background: transparent; border-color: transparent; }
 QPushButton[role="danger"]:hover { background: #34212A; border-color: #61333E; }
+QPushButton[role="danger"]:disabled { color: #465A6B; background: transparent; border-color: transparent; }
+QPushButton[role="nav"] { background: transparent; border-color: transparent; color: #95A9BA; }
+QPushButton[role="nav"]:hover { color: #E8EFF7; background: #172838; }
+QPushButton[role="nav"][active="true"] { color: #50DACD; background: #173037; }
+QPushButton[role="mode"] { min-height: 27px; padding: 0 10px; }
+QPushButton[role="mode"][active="true"] { color: #071412; background: #5AD9CD; border-color: #5AD9CD; }
 QTableWidget {
     background: #0D1825;
     alternate-background-color: #101E2C;

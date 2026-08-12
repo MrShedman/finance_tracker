@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QThread, Qt
+from PySide6.QtCore import QPoint, QThread, Qt
 from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import (
     QComboBox,
@@ -49,6 +49,7 @@ from .ui_helpers import (
     SummaryPill,
     labelled,
     money,
+    signed_money,
     standard_table,
     table_item,
 )
@@ -70,13 +71,13 @@ class MainWindow(QMainWindow):
         self._forecast_start = date.today()
         self._forecast_end = forecast_end(self._forecast_start, 12)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.setCentralWidget(scroll)
-        content = QWidget()
-        scroll.setWidget(content)
-        root = QVBoxLayout(content)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setCentralWidget(self.scroll)
+        self.content = QWidget()
+        self.scroll.setWidget(self.content)
+        root = QVBoxLayout(self.content)
         root.setContentsMargins(24, 20, 24, 24)
         root.setSpacing(16)
 
@@ -125,7 +126,31 @@ class MainWindow(QMainWindow):
         header.addWidget(header_controls)
         root.addLayout(header)
 
-        forecast_card = Card(
+        navigation = QFrame()
+        navigation.setProperty("role", "controlBar")
+        navigation_layout = QHBoxLayout(navigation)
+        navigation_layout.setContentsMargins(8, 5, 8, 5)
+        navigation_layout.setSpacing(2)
+        self.section_buttons: dict[str, QPushButton] = {}
+        for section in (
+            "Forecast",
+            "Household",
+            "Income",
+            "Equity",
+            "Recurring",
+            "One-off",
+        ):
+            button = QPushButton(section)
+            button.setProperty("role", "nav")
+            button.clicked.connect(
+                lambda checked=False, target=section: self.scroll_to_section(target)
+            )
+            navigation_layout.addWidget(button)
+            self.section_buttons[section] = button
+        navigation_layout.addStretch()
+        root.addWidget(navigation)
+
+        self.forecast_card = Card(
             "Household cash forecast",
             "Opening cash plus net payslips, equity and expected payments. Hover over the chart or inspect each monthly period.",
         )
@@ -146,7 +171,7 @@ class MainWindow(QMainWindow):
             self.expense_summary,
         ):
             summaries.addWidget(summary, 1)
-        forecast_card.body.addLayout(summaries)
+        self.forecast_card.body.addLayout(summaries)
 
         simulation_bar = QFrame()
         simulation_bar.setProperty("role", "controlBar")
@@ -172,7 +197,23 @@ class MainWindow(QMainWindow):
         simulation_controls.addWidget(
             self.run_simulation_button, alignment=Qt.AlignmentFlag.AlignBottom
         )
-        forecast_card.body.addWidget(simulation_bar)
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
+        mode_label = QLabel("FORECAST VIEW")
+        mode_label.setProperty("role", "fieldLabel")
+        mode_row.addWidget(mode_label)
+        self.baseline_mode_button = QPushButton("Baseline")
+        self.baseline_mode_button.setProperty("role", "mode")
+        self.simulation_mode_button = QPushButton("Simulation")
+        self.simulation_mode_button.setProperty("role", "mode")
+        self.simulation_mode_button.setEnabled(False)
+        self.baseline_mode_button.clicked.connect(self.show_baseline)
+        self.simulation_mode_button.clicked.connect(self.show_simulation)
+        mode_row.addWidget(self.baseline_mode_button)
+        mode_row.addWidget(self.simulation_mode_button)
+        mode_row.addStretch()
+        self.forecast_card.body.addLayout(mode_row)
+        self.forecast_card.body.addWidget(simulation_bar)
 
         forecast_visuals = QSplitter(Qt.Orientation.Horizontal)
         forecast_visuals.setChildrenCollapsible(False)
@@ -183,6 +224,7 @@ class MainWindow(QMainWindow):
             ["Month", "Pay", "Equity", "Spend", "Net", "Closing"],
             285,
         )
+        self.monthly_table.set_edit_indicator(False)
         self.monthly_table.setMinimumWidth(470)
         self.monthly_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
@@ -190,6 +232,7 @@ class MainWindow(QMainWindow):
         self.monthly_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        self.monthly_table.horizontalHeader().setMinimumSectionSize(70)
         self.monthly_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.ResizeToContents
         )
@@ -201,8 +244,8 @@ class MainWindow(QMainWindow):
         forecast_visuals.setStretchFactor(0, 3)
         forecast_visuals.setStretchFactor(1, 2)
         forecast_visuals.setSizes([780, 500])
-        forecast_card.body.addWidget(forecast_visuals)
-        root.addWidget(forecast_card)
+        self.forecast_card.body.addWidget(forecast_visuals)
+        root.addWidget(self.forecast_card)
 
         self.household_panel = HouseholdPanel(database)
         self.income_panel = IncomePanel(database)
@@ -228,6 +271,19 @@ class MainWindow(QMainWindow):
         self.footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.footer)
 
+        self.section_widgets = {
+            "Forecast": self.forecast_card,
+            "Household": self.household_panel,
+            "Income": self.income_panel,
+            "Equity": self.equity_panel,
+            "Recurring": self.recurring_panel,
+            "One-off": self.one_off_panel,
+        }
+        self.sticky_summary = self._create_sticky_summary()
+        self.scroll.verticalScrollBar().valueChanged.connect(
+            self._scroll_position_changed
+        )
+
         self.statusBar().showMessage(f"Data: {database.path}")
         self._reload_scenarios()
         self.horizon.currentIndexChanged.connect(self.settings_changed)
@@ -240,7 +296,38 @@ class MainWindow(QMainWindow):
         self.recurring_panel.changed.connect(self.working_data_changed)
         self.one_off_panel.changed.connect(self.working_data_changed)
         self.run_simulation_button.clicked.connect(self.start_monte_carlo)
+        self._last_simulation_result: MonteCarloResult | None = None
+        self._set_forecast_mode("baseline")
         self.refresh_forecast()
+
+    def _create_sticky_summary(self) -> QFrame:
+        summary = QFrame(self.scroll.viewport())
+        summary.setProperty("role", "sticky")
+        layout = QHBoxLayout(summary)
+        layout.setContentsMargins(14, 7, 14, 7)
+        layout.setSpacing(18)
+        label = QLabel("FORECAST")
+        label.setProperty("role", "fieldLabel")
+        layout.addWidget(label)
+        self.sticky_closing_title = QLabel("CLOSING CASH")
+        self.sticky_closing_title.setProperty("role", "stickyLabel")
+        self.sticky_closing_value = QLabel("£0.00")
+        self.sticky_closing_value.setProperty("role", "stickyValue")
+        layout.addWidget(self.sticky_closing_title)
+        layout.addWidget(self.sticky_closing_value)
+        self.sticky_risk_title = QLabel("CASH RUNWAY")
+        self.sticky_risk_title.setProperty("role", "stickyLabel")
+        self.sticky_risk_value = QLabel("—")
+        self.sticky_risk_value.setProperty("role", "stickyValue")
+        layout.addWidget(self.sticky_risk_title)
+        layout.addWidget(self.sticky_risk_value)
+        layout.addStretch()
+        self.sticky_view = QLabel("BASELINE")
+        self.sticky_view.setProperty("role", "badge")
+        layout.addWidget(self.sticky_view)
+        summary.setFixedHeight(48)
+        summary.hide()
+        return summary
 
     def _reload_scenarios(self, selected_id: int | None = None) -> None:
         self.scenario.blockSignals(True)
@@ -252,6 +339,54 @@ class MainWindow(QMainWindow):
         self.scenario.setCurrentIndex(max(0, index))
         self.scenario.blockSignals(False)
         self.delete_scenario_button.setEnabled(self.scenario.currentData() is not None)
+
+    def scroll_to_section(self, section: str) -> None:
+        widget = self.section_widgets[section]
+        target = widget.mapTo(self.content, QPoint(0, 0)).y() - 58
+        self.scroll.verticalScrollBar().setValue(max(0, target))
+        self._set_active_section(section)
+
+    def _set_active_section(self, active: str) -> None:
+        for name, button in self.section_buttons.items():
+            button.setProperty("active", "true" if name == active else "false")
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def _scroll_position_changed(self, value: int) -> None:
+        forecast_bottom = (
+            self.forecast_card.mapTo(self.content, QPoint(0, 0)).y()
+            + self.forecast_card.height()
+        )
+        show_sticky = value > forecast_bottom - 85
+        self.sticky_summary.setVisible(show_sticky)
+        if show_sticky:
+            self.sticky_summary.setGeometry(
+                12,
+                8,
+                max(300, self.scroll.viewport().width() - 24),
+                48,
+            )
+            self.sticky_summary.raise_()
+
+        viewport_top = value + 70
+        active = "Forecast"
+        previous_y = -1
+        for name, widget in self.section_widgets.items():
+            widget_y = widget.mapTo(self.content, QPoint(0, 0)).y()
+            if widget_y <= viewport_top and widget_y > previous_y:
+                active = name
+                previous_y = widget_y
+        self._set_active_section(active)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "sticky_summary") and self.sticky_summary.isVisible():
+            self.sticky_summary.setGeometry(
+                12,
+                8,
+                max(300, self.scroll.viewport().width() - 24),
+                48,
+            )
 
     def settings_changed(self) -> None:
         self.database.set_setting("horizon", self.horizon.currentData())
@@ -328,6 +463,9 @@ class MainWindow(QMainWindow):
         events = build_forecast(inputs, start, months)
         end = forecast_end(start, months)
         self._active_inputs = inputs
+        self._last_simulation_result = None
+        self.simulation_mode_button.setEnabled(False)
+        self._set_forecast_mode("baseline")
         self._current_events = events
         self._forecast_start = start
         self._forecast_end = end
@@ -362,6 +500,9 @@ class MainWindow(QMainWindow):
         self.opening_summary.value.setText(money(inputs.opening_balance))
         self.closing_summary.title.setText("CLOSING CASH")
         self.closing_summary.value.setText(money(closing))
+        self.closing_summary.value.setStyleSheet(
+            f"color: {'#5DE3A1' if closing >= 0 else '#FF7C83'};"
+        )
         self.runway_summary.title.setText("CASH RUNWAY")
         self.runway_summary.value.setText(runway)
         self.runway_summary.setToolTip(
@@ -377,6 +518,92 @@ class MainWindow(QMainWindow):
         self.runway_summary.value.setStyleSheet(
             f"color: {'#5DE3A1' if shortfall_date is None else '#FF7C83'};"
         )
+        self._sync_sticky_summary()
+
+    def _set_forecast_mode(self, mode: str) -> None:
+        for button, active in (
+            (self.baseline_mode_button, mode == "baseline"),
+            (self.simulation_mode_button, mode == "simulation"),
+        ):
+            button.setProperty("active", "true" if active else "false")
+            button.style().unpolish(button)
+            button.style().polish(button)
+        self.sticky_view.setText(mode.upper())
+
+    def _sync_sticky_summary(self) -> None:
+        self.sticky_closing_title.setText(self.closing_summary.title.text())
+        self.sticky_closing_value.setText(self.closing_summary.value.text())
+        self.sticky_closing_value.setStyleSheet(
+            self.closing_summary.value.styleSheet()
+        )
+        self.sticky_risk_title.setText(self.runway_summary.title.text())
+        self.sticky_risk_value.setText(self.runway_summary.value.text())
+        self.sticky_risk_value.setStyleSheet(self.runway_summary.value.styleSheet())
+
+    def show_baseline(self) -> None:
+        inputs = self._forecast_inputs()
+        events = build_forecast(
+            inputs, self._forecast_start, int(self.horizon.currentData())
+        )
+        self._current_events = events
+        self.chart.set_forecast(
+            events,
+            self._forecast_start,
+            self._forecast_end,
+            inputs.opening_balance,
+        )
+        self._populate_monthly_table(
+            events,
+            inputs,
+            self._forecast_start,
+            int(self.horizon.currentData()),
+        )
+        closing = events[-1].cumulative if events else inputs.opening_balance
+        shortfall_date = (
+            self._forecast_start
+            if inputs.opening_balance < 0
+            else first_negative_date(events)
+        )
+        self.closing_summary.title.setText("CLOSING CASH")
+        self.closing_summary.value.setText(money(closing))
+        self.runway_summary.title.setText("CASH RUNWAY")
+        self.runway_summary.value.setText(
+            shortfall_date.strftime("%d %b %y")
+            if shortfall_date
+            else f"{self.horizon.currentData()}+ months"
+        )
+        self.runway_summary.value.setStyleSheet(
+            f"color: {'#5DE3A1' if shortfall_date is None else '#FF7C83'};"
+        )
+        self._set_forecast_mode("baseline")
+        self._sync_sticky_summary()
+
+    def show_simulation(self) -> None:
+        result = self._last_simulation_result
+        if not result or not self._active_inputs:
+            return
+        self.chart.set_monte_carlo(
+            self._current_events,
+            result,
+            self._forecast_start,
+            self._forecast_end,
+            self._active_inputs.opening_balance,
+        )
+        self._populate_monte_carlo_table(result, self._active_inputs)
+        self.closing_summary.title.setText("MEDIAN CLOSING")
+        self.closing_summary.value.setText(money(result.terminal_median))
+        self.closing_summary.value.setStyleSheet(
+            f"color: {'#5DE3A1' if result.terminal_median >= 0 else '#FF7C83'};"
+        )
+        self.runway_summary.title.setText("SHORTFALL RISK")
+        self.runway_summary.value.setText(
+            f"{result.probability_cash_shortfall:.1f}%"
+        )
+        self.runway_summary.value.setStyleSheet(
+            f"color: {'#5DE3A1' if result.probability_cash_shortfall == 0 else '#FFB86B'};"
+        )
+        self._set_forecast_mode("simulation")
+        self._sync_sticky_summary()
 
     def _update_rules_note(self, start: date, end: date) -> None:
         carried_forward = uses_carried_forward_rules(end)
@@ -437,7 +664,7 @@ class MainWindow(QMainWindow):
                 money(row.income),
                 money(row.equity),
                 money(row.spending),
-                money(row.net_change),
+                signed_money(row.net_change),
                 money(row.closing_balance),
             )
             for column, value in enumerate(values):
@@ -546,6 +773,8 @@ class MainWindow(QMainWindow):
         if self._simulation_run_revision != self._forecast_revision:
             return
         assert self._active_inputs is not None
+        self._last_simulation_result = result
+        self.simulation_mode_button.setEnabled(True)
         self.chart.set_monte_carlo(
             self._current_events,
             result,
@@ -571,6 +800,8 @@ class MainWindow(QMainWindow):
             f"monthly table: median · {result.simulations:,} paths in "
             f"{result.elapsed_seconds:.1f}s"
         )
+        self._set_forecast_mode("simulation")
+        self._sync_sticky_summary()
 
     def _simulation_failed(self, message: str) -> None:
         if self._simulation_run_revision == self._forecast_revision:
