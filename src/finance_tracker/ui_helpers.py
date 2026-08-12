@@ -82,7 +82,7 @@ def percent_spin() -> QDoubleSpinBox:
 
 def signed_percent_spin() -> QDoubleSpinBox:
     widget = QDoubleSpinBox()
-    widget.setRange(-99.9, 100.0)
+    widget.setRange(-99.9, 1_000.0)
     widget.setDecimals(2)
     widget.setSuffix(" % / year")
     widget.setSingleStep(0.5)

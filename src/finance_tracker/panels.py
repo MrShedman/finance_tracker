@@ -29,8 +29,9 @@ from .models import (
     RsuVest,
     StockAssumption,
 )
-from .market_data import MarketDataResult
+from .market_data import MarketDataError, MarketDataResult, compound_annual_growth
 from .market_data_worker import MarketDataWorker
+from .stock_chart import StockHistoryChart
 from .tax import (
     REST_OF_UK,
     SCOTLAND,
@@ -442,6 +443,16 @@ class EquityPanel(Card):
         self.appreciation.setValue(stock.annual_appreciation)
         self.volatility = volatility_spin()
         self.volatility.setValue(stock.annual_volatility)
+        cached_history = database.stock_price_history(stock.ticker)
+        self.historical_appreciation = self._historical_appreciation(cached_history)
+        self.historical_appreciation_label = QLabel("Historical CAGR —")
+        self.historical_appreciation_label.setProperty("role", "fieldLabel")
+        self.use_appreciation_button = QPushButton("Use in forecast")
+        self._update_appreciation_button()
+        self.use_appreciation_button.setToolTip(
+            "Copy historical GBP CAGR into the editable forecast assumption"
+        )
+        self.use_appreciation_button.clicked.connect(self.use_historical_appreciation)
         stock_form = QGridLayout()
         stock_form.setContentsMargins(0, 0, 0, 0)
         stock_form.setHorizontalSpacing(8)
@@ -463,6 +474,19 @@ class EquityPanel(Card):
         self.market_status.setProperty("role", "muted")
         self.market_status.setWordWrap(True)
         stock_controls.layout().insertWidget(2, self.market_status, 1)
+        self.history_chart = StockHistoryChart()
+        self.history_chart.set_history(cached_history)
+        self.body.addWidget(self.history_chart)
+        appreciation_row = QHBoxLayout()
+        appreciation_label = QLabel(
+            "Historical appreciation is GBP CAGR; past performance is not indicative of future returns."
+        )
+        appreciation_label.setProperty("role", "muted")
+        appreciation_label.setWordWrap(True)
+        appreciation_row.addWidget(appreciation_label, 1)
+        appreciation_row.addWidget(self.historical_appreciation_label)
+        appreciation_row.addWidget(self.use_appreciation_button)
+        self.body.addLayout(appreciation_row)
 
         self.owner = QComboBox()
         self.opening_pot = money_spin()
@@ -564,6 +588,10 @@ class EquityPanel(Card):
                 history_years=int(self.history_years.currentData()),
             )
         )
+        cached_history = self.database.stock_price_history(ticker)
+        self.historical_appreciation = self._historical_appreciation(cached_history)
+        self._update_appreciation_button()
+        self.history_chart.set_history(cached_history)
         self.market_status.setText(
             self._saved_market_status(self.database.stock_assumption())
         )
@@ -602,6 +630,8 @@ class EquityPanel(Card):
         self.current_price.setValue(result.gbp_price)
         _set_date(self.price_date, result.price_date)
         self.volatility.setValue(result.annual_volatility)
+        self.historical_appreciation = result.historical_appreciation
+        self._update_appreciation_button()
         self.ticker.setText(result.ticker)
         self.database.replace_stock_price_history(result.ticker, result.history)
         self.database.save_stock_assumption(
@@ -619,8 +649,32 @@ class EquityPanel(Card):
             )
         )
         self.market_status.setText(self._market_result_status(result))
+        self.history_chart.set_history(result.history)
         self.reload()
         self.changed.emit()
+
+    def use_historical_appreciation(self) -> None:
+        if self.historical_appreciation is None:
+            return
+        self.appreciation.setValue(self.historical_appreciation)
+        self.save_stock()
+
+    def _update_appreciation_button(self) -> None:
+        if self.historical_appreciation is None:
+            self.historical_appreciation_label.setText("Historical CAGR —")
+            self.use_appreciation_button.setEnabled(False)
+        else:
+            self.historical_appreciation_label.setText(
+                f"Historical CAGR {self.historical_appreciation:+.2f}%"
+            )
+            self.use_appreciation_button.setEnabled(True)
+
+    @staticmethod
+    def _historical_appreciation(history) -> float | None:
+        try:
+            return compound_annual_growth(history)
+        except MarketDataError:
+            return None
 
     def _market_data_failed(self, message: str) -> None:
         self.market_status.setText(
@@ -647,7 +701,8 @@ class EquityPanel(Card):
         )
         return (
             f"{result.ticker}: {native} → £{result.gbp_price:,.2f} ({conversion}) · "
-            f"{result.history_years}y GBP volatility {result.annual_volatility:.2f}% · "
+            f"{result.history_years}y GBP CAGR {result.historical_appreciation:+.2f}% · "
+            f"volatility {result.annual_volatility:.2f}% · "
             f"as of {result.price_date:%d %b %Y}"
         )
 

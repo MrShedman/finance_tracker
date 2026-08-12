@@ -24,6 +24,7 @@ class MarketDataResult:
     fx_rate_to_gbp: float
     gbp_price: float
     annual_volatility: float
+    historical_appreciation: float
     history_years: int
     history: list[StockPrice]
 
@@ -34,6 +35,17 @@ def annualised_volatility(prices: list[float]) -> float:
         raise MarketDataError("Not enough price history to calculate volatility.")
     log_returns = np.diff(np.log(clean))
     return float(np.std(log_returns, ddof=1) * math.sqrt(252) * 100)
+
+
+def compound_annual_growth(history: list[StockPrice]) -> float:
+    clean = [point for point in history if point.gbp_close > 0]
+    if len(clean) < 2:
+        raise MarketDataError("Not enough price history to calculate appreciation.")
+    elapsed_days = (clean[-1].price_date - clean[0].price_date).days
+    if elapsed_days <= 0:
+        raise MarketDataError("Price history must cover more than one day.")
+    growth = clean[-1].gbp_close / clean[0].gbp_close
+    return (growth ** (365.25 / elapsed_days) - 1.0) * 100
 
 
 def fetch_market_data(
@@ -58,7 +70,7 @@ def fetch_market_data(
             ) from error
 
     end = (today or date.today()) + timedelta(days=1)
-    start = end - timedelta(days=history_years * 366 + 10)
+    start = end - timedelta(days=round(history_years * 365.25))
     equity = yf_module.Ticker(symbol)
     daily = _history(equity, start=start, end=end, interval="1d")
     daily_points = _close_points(daily)
@@ -117,6 +129,7 @@ def fetch_market_data(
         annual_volatility=annualised_volatility(
             [price.gbp_close for price in converted]
         ),
+        historical_appreciation=compound_annual_growth(converted),
         history_years=history_years,
         history=converted,
     )

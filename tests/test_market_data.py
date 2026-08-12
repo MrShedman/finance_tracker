@@ -3,7 +3,13 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from finance_tracker.market_data import annualised_volatility, fetch_market_data
+from finance_tracker.market_data import (
+    MarketDataError,
+    annualised_volatility,
+    compound_annual_growth,
+    fetch_market_data,
+)
+from finance_tracker.models import StockPrice
 
 
 class FakeTicker:
@@ -63,6 +69,9 @@ def test_fetch_market_data_converts_usd_history_and_current_price_to_gbp():
     assert result.annual_volatility == pytest.approx(
         annualised_volatility([75.0, 83.6, 80.85])
     )
+    assert result.historical_appreciation == pytest.approx(
+        compound_annual_growth(result.history)
+    )
 
 
 def test_fetch_market_data_converts_london_pence_without_an_fx_request():
@@ -83,3 +92,19 @@ def test_fetch_market_data_converts_london_pence_without_an_fx_request():
     assert [row.gbp_close for row in result.history] == pytest.approx(
         [5.0, 5.1, 5.2]
     )
+
+
+def test_compound_annual_growth_uses_elapsed_time_and_gbp_prices():
+    history = [
+        StockPrice("ACME", date(2024, 1, 1), 100, 80, 0.8),
+        StockPrice("ACME", date(2025, 1, 1), 120, 88, 0.7333),
+    ]
+
+    assert compound_annual_growth(history) == pytest.approx(9.98, abs=0.02)
+
+
+def test_compound_annual_growth_needs_two_distinct_dates():
+    history = [StockPrice("ACME", date(2025, 1, 1), 100, 80, 0.8)]
+
+    with pytest.raises(MarketDataError, match="Not enough"):
+        compound_annual_growth(history)

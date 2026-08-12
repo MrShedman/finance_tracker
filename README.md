@@ -52,8 +52,11 @@ path is printed in the terminal and shown at the bottom of the window.
   converted using current and historical Yahoo FX data; London prices reported
   in pence are converted to pounds. The calculated annual volatility therefore
   includes both stock and exchange-rate movement relevant to a GBP household.
-  The downloaded history is cached in the local database. Manual GBP price,
-  as-of date, appreciation and volatility inputs remain available offline.
+  A compact chart shows the GBP price history and its CAGR. You can copy that
+  historical appreciation into the forward assumption explicitly; fetching
+  never replaces it silently. The downloaded history is cached in the local
+  database. Manual GBP price, as-of date, appreciation and volatility inputs
+  remain available offline.
 - Add an ESPP offering start and purchase date. The purchase price is 85% of the
   lower projected price on those dates. January and July purchases infer the
   usual August and February offering starts.
