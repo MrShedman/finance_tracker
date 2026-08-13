@@ -7,19 +7,27 @@ SQLite database on your computer.
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB)
 ![UI](https://img.shields.io/badge/UI-PySide6-41CD52)
 
-## Run it
+## Run from source
 
-Run the application directly from this checkout. It does not need to be
-installed as a package:
+Clone the repository, create a virtual environment and run the application
+directly from the checkout:
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-python -m pip install PySide6 numpy yfinance
+git clone https://github.com/MrShedman/finance_tracker.git
+cd finance_tracker
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
 python run.py
 ```
 
-To keep using the existing `.venv`, run `.venv/bin/python run.py` instead.
+The editable install keeps the Python package linked to this checkout and
+installs the dependencies declared in `pyproject.toml`. It does not create a
+macOS application or copy the source elsewhere. After the initial setup, start
+the application with `source .venv/bin/activate` followed by `python run.py`, or
+run `.venv/bin/python run.py` directly.
 
 If macOS reports that it cannot find the `cocoa` platform plugin, clear the
 filesystem `hidden` flag inherited by some `.venv` installations, then retry:
@@ -112,9 +120,15 @@ Official assumptions:
 
 ## Tests
 
+Install the development dependencies once, then run the suite:
+
 ```bash
+python -m pip install -e ".[dev]"
 python -m pytest
 ```
+
+GitHub Actions runs the same tests on Python 3.11, 3.12, 3.13 and 3.14 for
+every pull request and every push to `main`.
 
 ## Source layout
 
@@ -148,3 +162,7 @@ src/finance_tracker/
 `MainWindow` coordinates these components, while `Database` remains the single
 entry point for storage. New UI work should normally live in its relevant panel
 or view rather than expanding the main window.
+
+## License
+
+Finance Tracker is available under the [MIT License](LICENSE).
