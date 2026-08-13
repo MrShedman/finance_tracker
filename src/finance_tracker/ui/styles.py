@@ -1,6 +1,5 @@
 APP_STYLE = """
 QWidget {
-    background: transparent;
     color: #E8EFF7;
     font-family: Inter, "SF Pro Text", "Segoe UI", sans-serif;
     font-size: 13px;
@@ -71,6 +70,29 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdi
     border: 1px solid #38D6C7;
 }
 QComboBox::drop-down, QDateEdit::drop-down { border: none; width: 22px; }
+QComboBoxPrivateContainer {
+    background: #0C1723;
+    border: 1px solid #2A4055;
+}
+QComboBox QAbstractItemView {
+    background: #0C1723;
+    color: #E8EFF7;
+    border: 1px solid #2A4055;
+    outline: none;
+    selection-background-color: #214B54;
+    selection-color: #F4FBFC;
+}
+QComboBox QAbstractItemView::item {
+    background: #0C1723;
+    color: #E8EFF7;
+    min-height: 27px;
+    padding: 3px 8px;
+}
+QComboBox QAbstractItemView::item:hover,
+QComboBox QAbstractItemView::item:selected {
+    background: #214B54;
+    color: #F4FBFC;
+}
 QPushButton {
     background: #1A2A3A;
     border: 1px solid #30475C;
