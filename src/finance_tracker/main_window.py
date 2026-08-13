@@ -370,7 +370,28 @@ class MainWindow(QMainWindow):
             current = current.parentWidget()
         return False
 
-    def _handle_row_editor_click(self, target: QWidget) -> bool:
+    def _table_viewport_at(self, target: QWidget) -> QWidget | None:
+        return next(
+            (
+                editor.table
+                for editor in self._row_editors
+                if self._is_within(target, editor.table.viewport())
+            ),
+            None,
+        )
+
+    def _row_table_at(self, target: QWidget, global_position: QPoint) -> QWidget | None:
+        table = self._table_viewport_at(target)
+        if table is None:
+            return None
+        viewport_position = table.viewport().mapFromGlobal(global_position)
+        return table if table.indexAt(viewport_position).isValid() else None
+
+    def _handle_row_editor_click(
+        self,
+        target: QWidget,
+        row_table: QWidget | None = None,
+    ) -> bool:
         active = [editor for editor in self._row_editors if editor.is_active()]
         if not active:
             return False
@@ -383,10 +404,7 @@ class MainWindow(QMainWindow):
             )
             for editor in active
         )
-        if outside_dirty_editor and any(
-            self._is_within(target, editor.table.viewport())
-            for editor in self._row_editors
-        ):
+        if outside_dirty_editor and self._table_viewport_at(target) is not None:
             for editor in active:
                 if editor.status.is_dirty:
                     editor.status.mark_switch_blocked()
@@ -397,7 +415,12 @@ class MainWindow(QMainWindow):
                 self._is_within(target, widget)
                 for widget in editor.status.editor_widgets
             )
-            if not inside_editor and not editor.status.is_dirty:
+            switching_rows = row_table is editor.table
+            if (
+                not inside_editor
+                and not switching_rows
+                and not editor.status.is_dirty
+            ):
                 editor.clear()
         return False
 
@@ -407,7 +430,10 @@ class MainWindow(QMainWindow):
             and event.button() == Qt.MouseButton.LeftButton
             and isinstance(watched, QWidget)
             and watched.window() is self
-            and self._handle_row_editor_click(watched)
+            and self._handle_row_editor_click(
+                watched,
+                self._row_table_at(watched, event.globalPosition().toPoint()),
+            )
         ):
             return True
         return super().eventFilter(watched, event)
