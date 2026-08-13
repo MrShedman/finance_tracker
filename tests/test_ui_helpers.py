@@ -52,6 +52,11 @@ def test_editor_status_and_create_update_mode(app):
 
     field.textEdited.emit("changed")
     assert status.text() == "● Unsaved changes"
+    assert status.is_dirty is True
+
+    status.mark_clean()
+    assert status.is_dirty is False
+    assert status.editor_widgets == (field,)
 
     set_editor_mode(save, delete, True, "payment")
     assert save.text() == "Update payment"

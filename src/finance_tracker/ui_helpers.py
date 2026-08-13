@@ -175,9 +175,11 @@ class EditorStatus(QLabel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setProperty("role", "editorStatus")
+        self._watched_widgets: list[QWidget] = []
 
     def watch(self, *widgets: QWidget) -> None:
         for widget in widgets:
+            self._watched_widgets.append(widget)
             if isinstance(widget, QLineEdit):
                 widget.textEdited.connect(self.mark_dirty)
             elif isinstance(widget, QComboBox):
@@ -192,6 +194,9 @@ class EditorStatus(QLabel):
     def mark_dirty(self, *args) -> None:
         self._set_status("● Unsaved changes", "dirty")
 
+    def mark_switch_blocked(self) -> None:
+        self._set_status("● Save or clear changes before switching rows", "dirty")
+
     def mark_saved(self, message: str = "Saved") -> None:
         self._set_status(f"✓ {message}", "saved")
 
@@ -200,6 +205,18 @@ class EditorStatus(QLabel):
 
     def mark_clean(self) -> None:
         self._set_status("", "clean")
+
+    @property
+    def is_dirty(self) -> bool:
+        return self.property("state") == "dirty"
+
+    @property
+    def editor_widgets(self) -> tuple[QWidget, ...]:
+        controls = self.parentWidget()
+        return (
+            *self._watched_widgets,
+            *((controls,) if controls is not None else ()),
+        )
 
     def _set_status(self, text: str, state: str) -> None:
         self.setText(text)

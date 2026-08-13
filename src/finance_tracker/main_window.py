@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 
-from PySide6.QtCore import QPoint, QThread, Qt
+from PySide6.QtCore import QEvent, QPoint, QThread, Qt
 from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
@@ -45,6 +48,7 @@ from .simulation_worker import MonteCarloWorker
 from .tax import uses_carried_forward_rules
 from .ui_helpers import (
     Card,
+    EditorStatus,
     ProgressButton,
     SummaryPill,
     labelled,
@@ -53,6 +57,14 @@ from .ui_helpers import (
     standard_table,
     table_item,
 )
+
+
+@dataclass(slots=True)
+class _RowEditor:
+    is_active: Callable[[], bool]
+    status: EditorStatus
+    clear: Callable[[], None]
+    table: QWidget
 
 
 class MainWindow(QMainWindow):
@@ -296,9 +308,109 @@ class MainWindow(QMainWindow):
         self.recurring_panel.changed.connect(self.working_data_changed)
         self.one_off_panel.changed.connect(self.working_data_changed)
         self.run_simulation_button.clicked.connect(self.start_monte_carlo)
+        self._configure_row_editor_dismissal()
         self._last_simulation_result: MonteCarloResult | None = None
         self._set_forecast_mode("baseline")
         self.refresh_forecast()
+
+    def _configure_row_editor_dismissal(self) -> None:
+        household = self.household_panel
+        income = self.income_panel
+        equity = self.equity_panel
+        recurring = self.recurring_panel
+        one_off = self.one_off_panel
+        self._row_editors = (
+            _RowEditor(
+                lambda: household.selected_cash_id is not None,
+                household.cash_status,
+                household.clear_cash,
+                household.cash_table,
+            ),
+            _RowEditor(
+                lambda: income.selected_id is not None,
+                income.editor_status,
+                income.clear,
+                income.table,
+            ),
+            _RowEditor(
+                lambda: equity.selected_espp_id is not None,
+                equity.espp_status,
+                equity.clear_espp,
+                equity.espp_table,
+            ),
+            _RowEditor(
+                lambda: equity.selected_rsu_id is not None,
+                equity.rsu_status,
+                equity.clear_rsu,
+                equity.rsu_table,
+            ),
+            _RowEditor(
+                lambda: recurring.selected_id is not None,
+                recurring.editor_status,
+                recurring.clear,
+                recurring.table,
+            ),
+            _RowEditor(
+                lambda: one_off.selected_id is not None,
+                one_off.editor_status,
+                one_off.clear,
+                one_off.table,
+            ),
+        )
+        application = QApplication.instance()
+        if application:
+            application.installEventFilter(self)
+
+    @staticmethod
+    def _is_within(widget: QWidget, ancestor: QWidget) -> bool:
+        current: QWidget | None = widget
+        while current is not None:
+            if current is ancestor:
+                return True
+            current = current.parentWidget()
+        return False
+
+    def _handle_row_editor_click(self, target: QWidget) -> bool:
+        active = [editor for editor in self._row_editors if editor.is_active()]
+        if not active:
+            return False
+
+        outside_dirty_editor = any(
+            editor.status.is_dirty
+            and not any(
+                self._is_within(target, widget)
+                for widget in editor.status.editor_widgets
+            )
+            for editor in active
+        )
+        if outside_dirty_editor and any(
+            self._is_within(target, editor.table.viewport())
+            for editor in self._row_editors
+        ):
+            for editor in active:
+                if editor.status.is_dirty:
+                    editor.status.mark_switch_blocked()
+            return True
+
+        for editor in active:
+            inside_editor = any(
+                self._is_within(target, widget)
+                for widget in editor.status.editor_widgets
+            )
+            if not inside_editor and not editor.status.is_dirty:
+                editor.clear()
+        return False
+
+    def eventFilter(self, watched, event) -> bool:
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+            and isinstance(watched, QWidget)
+            and watched.window() is self
+            and self._handle_row_editor_click(watched)
+        ):
+            return True
+        return super().eventFilter(watched, event)
 
     def _create_sticky_summary(self) -> QFrame:
         summary = QFrame(self.scroll.viewport())
