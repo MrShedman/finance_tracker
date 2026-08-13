@@ -249,6 +249,9 @@ class MainWindow(QMainWindow):
             0, QHeaderView.ResizeMode.ResizeToContents
         )
         self.monthly_table.horizontalHeader().setSectionResizeMode(
+            4, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.monthly_table.horizontalHeader().setSectionResizeMode(
             5, QHeaderView.ResizeMode.ResizeToContents
         )
         self.monthly_table.verticalHeader().setDefaultSectionSize(27)

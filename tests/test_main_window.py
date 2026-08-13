@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QHeaderView
 
 from finance_tracker.app import repair_hidden_qt_plugins
 from finance_tracker.database import Database
@@ -51,6 +51,18 @@ def test_click_away_clears_a_clean_row_selection_and_preserves_dirty_edits(
     assert consumed is True
     assert panel.selected_cash_id is not None
     assert panel.cash_status.text() == "● Save or clear changes before switching rows"
+
+    QApplication.instance().removeEventFilter(window)
+    window.close()
+    database.close()
+
+
+def test_forecast_net_column_resizes_to_show_its_values(app, tmp_path):
+    database = Database(tmp_path / "forecast-width.db")
+    window = MainWindow(database)
+
+    header = window.monthly_table.horizontalHeader()
+    assert header.sectionResizeMode(4) == QHeaderView.ResizeMode.ResizeToContents
 
     QApplication.instance().removeEventFilter(window)
     window.close()
