@@ -34,3 +34,7 @@ def test_combo_popup_has_explicit_opaque_layers(app):
     assert combo.styleSheet() == ""
     assert combo.view().styleSheet() == ""
     app.setStyleSheet(original_style)
+
+
+def test_global_style_uses_native_font():
+    assert "font-family" not in APP_STYLE

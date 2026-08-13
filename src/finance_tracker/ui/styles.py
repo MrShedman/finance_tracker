@@ -1,7 +1,6 @@
 APP_STYLE = """
 QWidget {
     color: #E8EFF7;
-    font-family: Inter, "SF Pro Text", "Segoe UI", sans-serif;
     font-size: 13px;
 }
 QMainWindow, QScrollArea, QScrollArea > QWidget > QWidget { background: #09131E; }
