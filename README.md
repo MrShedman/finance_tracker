@@ -115,3 +115,36 @@ Official assumptions:
 ```bash
 python -m pytest
 ```
+
+## Source layout
+
+The calculation and persistence modules live at the package root. The PySide6
+code is grouped separately so forecast logic can be tested without constructing
+the interface:
+
+```text
+src/finance_tracker/
+├── database.py              # Stable persistence facade and CRUD operations
+├── database_schema.py       # Schema creation and legacy migrations
+├── forecast.py              # Public forecast types and utility API
+├── forecast_builder.py      # Stateful pay, ESPP, RSU and expense event builder
+├── tax.py                   # UK payroll calculations and tax-year rules
+├── monte_carlo.py           # Stock-path simulation
+├── market_data.py           # Yahoo price/history retrieval and GBP conversion
+└── ui/
+    ├── main_window.py       # Page composition and application coordination
+    ├── forecast_view.py     # Summaries, cash chart and monthly table
+    ├── editor_dismissal.py  # Click-away behavior for row editors
+    ├── simulation_controller.py
+    ├── widgets.py           # Shared Qt controls and formatting helpers
+    ├── charts/
+    └── panels/
+        ├── household.py
+        ├── income.py
+        ├── expenses.py
+        └── equity/          # Stock assumptions, ESPP and RSU sections
+```
+
+`MainWindow` coordinates these components, while `Database` remains the single
+entry point for storage. New UI work should normally live in its relevant panel
+or view rather than expanding the main window.

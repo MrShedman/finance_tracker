@@ -9,7 +9,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 from finance_tracker.app import repair_hidden_qt_plugins
-from finance_tracker.ui_helpers import (
+from finance_tracker.ui.widgets import (
     EditorStatus,
     ProgressButton,
     set_editor_mode,

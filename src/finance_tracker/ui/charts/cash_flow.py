@@ -6,9 +6,9 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from .forecast import add_months
-from .models import ForecastEvent
-from .monte_carlo import MonteCarloResult
+from ...forecast import add_months
+from ...models import ForecastEvent
+from ...monte_carlo import MonteCarloResult
 
 
 class CashFlowChart(QWidget):

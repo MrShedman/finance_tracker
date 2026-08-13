@@ -10,8 +10,8 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 from .database import Database
-from .main_window import MainWindow
-from .styles import APP_STYLE
+from .ui.main_window import MainWindow
+from .ui.styles import APP_STYLE
 
 
 def repair_hidden_qt_plugins() -> None:
